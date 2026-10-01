@@ -1,19 +1,3 @@
-"""keysmith, checked against real files rather than against itself.
-
-A test that asserts this package's output against this package's own parser
-proves nothing, so the gates here are all external: the NIST vectors for the
-cipher, scetool's own report for the parser, scetool's own decrypt and
-TrueAncestor's unfself for the plaintext, and byte equality against the user's
-unmodified retail files for the round trip.
-
-Those retail files are not in the repository. They are several hundred
-megabytes of game binaries and they live on the machine this was built on, so
-every test that needs one skips with a message naming the file when it is not
-there. The two small EBOOTs round trip in a tenth of a second and always run;
-the large ones take about ten seconds each and run when KEYSMITH_CORPUS is set,
-because the whole suite is already eleven minutes long.
-"""
-
 import hashlib
 import os
 import sys
@@ -28,29 +12,17 @@ from ps3tools import keysmith                             # noqa: E402
 from ps3tools.keysmith import aes, ecdsa, fself, keys, npdrm  # noqa: E402
 from ps3tools.keysmith.self import SelfFile                # noqa: E402
 
-# keysmith.sign is the public function, so the name of the module it lives in
-# is taken. Reaching the module itself goes through sys.modules.
 import ps3tools.keysmith.sign                              # noqa: E402,F401
 signing = sys.modules["ps3tools.keysmith.sign"]
 
 FULL = os.environ.get("KEYSMITH_CORPUS", "") not in ("", "0")
 
-#: The keyset is not redistributed with the source, so a fresh clone has no
-#: copy and everything that needs one skips rather than failing.
 HAVE_KEYS = os.path.isfile(keys.default_path())
 
-#: Small enough to round trip in a tenth of a second, so they run every time.
 QUICK = ("mw3-eboot", "mw2-eboot")
 
-#: Where the curve table lives, which is beside the keys file and is not
-#: redistributed either. Everything that reads it skips without it.
 HAVE_CURVES = os.path.isfile(ecdsa.default_path())
 
-#: The paired PS3HEN and custom firmware binaries the survey was run
-#: against, cloned beside the rest of the user's files. Published by a
-#: third party; the folder name is simply where they sit on this machine.
-#: He ships a CFW build and a HEN build of the same Modern Warfare 2 ELF for
-#: all seven regions, which is the external gate for what a HEN console wants.
 PAIRED_BUILDS = os.path.join(corpus.HOME, "IW4-Binaries")
 
 
@@ -68,15 +40,6 @@ def need_curves():
 
 
 def signature_input(parsed, klicensee):
-    """(the bytes a SELF's signature covers, the signature itself).
-
-    What is covered is signature_input_length bytes from the start of the
-    file with the metadata run and the metadata info block in the clear,
-    which is the form the header has when scetool signs it and before it
-    encrypts the run. Built here from the file's own parts rather than asked
-    of this package's signing code, so that a test of a signature is not a
-    test of the thing that made it.
-    """
     from ps3tools.keysmith.structs import MetadataInfo, SceHeader
     metadata = parsed.decrypt_metadata(bytes.fromhex(klicensee))
     run_at = parsed.sce.metadata_offset + SceHeader.SIZE + MetadataInfo.SIZE
@@ -108,8 +71,6 @@ def chosen():
 
 
 class TheCipher(unittest.TestCase):
-    """AES, against the published vectors and nothing else."""
-
     def test_the_fips_197_block(self):
         key = bytes.fromhex("000102030405060708090a0b0c0d0e0f")
         plain = bytes.fromhex("00112233445566778899aabbccddeeff")
@@ -162,14 +123,6 @@ class TheCipher(unittest.TestCase):
 
 
 class TheNpdrmHashes(unittest.TestCase):
-    """Both are AES-OMAC1, and both are checked against the real files.
-
-    These were the one thing this package could not reproduce for a while, so
-    every claim here is against a value somebody else's tool wrote, never
-    against our own.
-    """
-
-    #: The name each file has on the console, which is what CID_FN binds to.
     NAMES = {"bo1-blus30591": "t5mp_ps3f.self",
              "mw3-bles01428": "default_mp.self",
              "npeb00756-fself": "t5mp_ps3f.self",
@@ -224,14 +177,6 @@ class TheNpdrmHashes(unittest.TestCase):
             self.skipTest("none of the corpus is on this machine")
 
     def test_the_ci_hash_covers_the_block_and_nothing_outside_it(self):
-        """The question this package could not answer for a while.
-
-        It matters because a patch moves the section table, the ELF digest and
-        the metadata. If the hash covered any of those, a rebuild would need a
-        value we could not work out. It does not: change the header and the
-        hash is unmoved; change a byte inside the block's first 0x60 and it
-        moves.
-        """
         store = keys.load() if HAVE_KEYS else self.skipTest("no keyset")
         item = sample("mw3-eboot")
         block = keysmith.read(item.path).npdrm
@@ -239,11 +184,11 @@ class TheNpdrmHashes(unittest.TestCase):
         before = npdrm.ci_hash(store, block.pack(), klic)
 
         moved = bytearray(block.pack())
-        moved[npdrm.CI_HASH_AT + 4] ^= 0xFF      # past the covered range
+        moved[npdrm.CI_HASH_AT + 4] ^= 0xFF
         self.assertEqual(npdrm.ci_hash(store, bytes(moved), klic), before)
 
         inside = bytearray(block.pack())
-        inside[npdrm.CID_FN_HASH_AT] ^= 0xFF     # within it
+        inside[npdrm.CID_FN_HASH_AT] ^= 0xFF
         self.assertNotEqual(npdrm.ci_hash(store, bytes(inside), klic), before)
 
     def test_it_is_keyed_by_the_klicensee(self):
@@ -264,8 +209,6 @@ class TheNpdrmHashes(unittest.TestCase):
             npdrm.ci_hash(store, block.pack(), b"\x00" * 8)
 
     def test_signing_under_another_name_moves_both_hashes(self):
-        """CID_FN binds the content ID to the name on the console, and the CI
-        hash covers CID_FN, so the two move together."""
         store = keys.load() if HAVE_KEYS else self.skipTest("no keyset")
         item = sample("mw3-eboot")
         elf = keysmith.decrypt(item.path, item.klicensee)
@@ -280,8 +223,6 @@ class TheNpdrmHashes(unittest.TestCase):
 
 
 class TheKeysFile(unittest.TestCase):
-    """Loading keys, and the line endings problem that started this."""
-
     def setUp(self):
         need_keys()
         self.store = keys.load()
@@ -290,9 +231,6 @@ class TheKeysFile(unittest.TestCase):
         self.assertGreater(len(self.store.keysets), 50)
 
     def test_the_path_is_not_relative_to_the_working_directory(self):
-        """The scetool behaviour this replaces: it read data/keys from wherever
-        it happened to be started, so the same command worked or failed
-        depending on the folder it was typed in."""
         here = os.path.dirname(os.path.abspath(keys.__file__))
         self.assertTrue(keys.default_path().startswith(here),
                         keys.default_path())
@@ -321,8 +259,6 @@ class TheKeysFile(unittest.TestCase):
 
 
 class TheParser(unittest.TestCase):
-    """Field for field against what scetool prints for the same file."""
-
     @classmethod
     def setUpClass(cls):
         sys.path.insert(0, os.path.join(
@@ -382,8 +318,6 @@ class TheParser(unittest.TestCase):
 
 
 class TheDecryption(unittest.TestCase):
-    """Plaintext compared against figures produced by other tools."""
-
     def test_black_ops_one_matches_the_known_good_figure(self):
         item = sample("bo1-bles01031")
         if not FULL:
@@ -417,8 +351,6 @@ class TheDecryption(unittest.TestCase):
 
 
 class TheRoundTrip(unittest.TestCase):
-    """The acceptance test: unchanged in, identical out."""
-
     def test_every_sample_rebuilds_byte_for_byte(self):
         if not HAVE_KEYS:
             self.skipTest('no keyset on this machine')
@@ -452,8 +384,6 @@ class TheRoundTrip(unittest.TestCase):
                              field)
 
     def test_compression_stays_as_the_original_had_it(self):
-        """Turning it off doubles the file; turning it on for a title that
-        never had it would be just as wrong."""
         item = sample("bo1-bles01031")
         if not FULL:
             self.skipTest("set KEYSMITH_CORPUS=1 for the large samples")
@@ -470,7 +400,7 @@ class TheRoundTrip(unittest.TestCase):
     def test_an_elf_that_has_moved_is_refused_rather_than_signed(self):
         item = sample("mw3-eboot")
         elf = bytearray(keysmith.decrypt(item.path, item.klicensee))
-        elf[0x20:0x28] = (0xDEAD).to_bytes(8, "big")        # e_phoff
+        elf[0x20:0x28] = (0xDEAD).to_bytes(8, "big")
         with self.assertRaises(keysmith.SigningFailed) as caught:
             keysmith.sign(bytes(elf), item.path, item.klicensee)
         self.assertIn("phoff", str(caught.exception))
@@ -483,8 +413,6 @@ class TheRoundTrip(unittest.TestCase):
 
 
 class ThePatchedFile(unittest.TestCase):
-    """A real patch, against the file scetool produced from the same ELF."""
-
     def test_it_decrypts_back_to_what_went_in(self):
         if not FULL:
             self.skipTest("set KEYSMITH_CORPUS=1 for the large samples")
@@ -517,8 +445,6 @@ class ThePatchedFile(unittest.TestCase):
 
 
 class TheFakeSigned(unittest.TestCase):
-    """The format scetool cannot open at all."""
-
     def test_they_are_recognised_as_fake_signed(self):
         if not HAVE_KEYS:
             self.skipTest('no keyset on this machine')
@@ -545,7 +471,6 @@ class TheFakeSigned(unittest.TestCase):
     def test_the_zeroed_npdrm_block_is_reported_rather_than_hidden(self):
         if not HAVE_KEYS:
             self.skipTest('no keyset on this machine')
-        """It is the reason these answer 8001000F, so it gets said plainly."""
         ran = 0
         for item in corpus.fselfs():
             with self.subTest(sample=item.key):
@@ -577,20 +502,7 @@ class TheFakeSigned(unittest.TestCase):
 
 
 class TheFakeSignedFromRetail(unittest.TestCase):
-    """Building a fake-signed SELF out of a retail one.
-
-    This is the form PS3HEN loads. A retail re-sign carries a signature that
-    cannot be regenerated once a file's bytes have moved, and HEN appears to
-    check it: three consoles black screened at the moment the patched
-    multiplayer binary loaded.
-
-    rebuild() cannot do this, because it keeps an existing fake-signed
-    header whole and only Modern Warfare 3 has such a file on disk. Both
-    Black Ops titles have to have the container built for them.
-    """
-
     def built(self, key):
-        """A sample, the ELF out of it, and that ELF fake signed."""
         item = sample(key)
         elf = keysmith.decrypt(item.path, item.klicensee)
         return item, elf, keysmith.fake_sign(elf, item.path, item.klicensee)
@@ -637,19 +549,12 @@ class TheFakeSignedFromRetail(unittest.TestCase):
                 self.assertNotEqual(info.encrypted, SECTION_INFO_ENCRYPTED)
 
     def test_the_body_is_the_elf_laid_down_whole_after_the_header(self):
-        """Which is what all three fselfs in the corpus are."""
         item, elf, out = self.built("mw3-eboot")
         head = keysmith.read(out).sce.header_length
         self.assertEqual(out[head:], elf)
         self.assertEqual(len(out), head + len(elf))
 
     def test_the_npdrm_block_is_the_retail_one_rather_than_zeros(self):
-        """The whole reason this exists rather than TrueAncestor's resigner.
-
-        Every fake-signed release in the corpus carries a block that is
-        entirely zero, and that is why those files answer 8001000F on a
-        console that checks licences.
-        """
         item, elf, out = self.built("mw3-eboot")
         source = keysmith.read(item.path).npdrm
         described = keysmith.inspect(out)
@@ -663,12 +568,6 @@ class TheFakeSignedFromRetail(unittest.TestCase):
         self.assertEqual(payload[at:at + 20], hashlib.sha1(elf).digest())
 
     def test_a_real_fself_carries_the_digest_this_computes(self):
-        """The gate for that digest is a real file, not this package.
-
-        The Modern Warfare 3 fake-signed release carries exactly the SHA1 of
-        the ELF inside it, which is what makes recomputing it here right
-        rather than merely plausible.
-        """
         item = sample("mw3-bles01428")
         elf = keysmith.decrypt(item.path)
         payload = self.digest_block(keysmith.read(item.path)).payload
@@ -676,13 +575,6 @@ class TheFakeSignedFromRetail(unittest.TestCase):
         self.assertEqual(payload[at:at + 20], hashlib.sha1(elf).digest())
 
     def test_it_matches_the_real_modern_warfare_three_fself(self):
-        """The strongest gate to hand: a real fself of the same binary.
-
-        Every structural field agrees. The file is not byte identical and is
-        not meant to be, and the three things that differ are each
-        deliberate: the NPDRM block, the minimum firmware version and the
-        filler in the metadata region. The next test covers those.
-        """
         if not FULL:
             self.skipTest("set KEYSMITH_CORPUS=1 for the large samples")
         retail = sample("mw3-mp")
@@ -716,14 +608,6 @@ class TheFakeSignedFromRetail(unittest.TestCase):
         self.assertEqual(len(mine.raw), len(real.raw))
 
     def test_it_differs_from_the_real_fself_only_where_it_means_to(self):
-        """Three fields, and each difference is the point of the exercise.
-
-        The real file zeroes the NPDRM block, which is why it answers
-        8001000F. It also zeroes the minimum firmware version, which is a
-        field that identifies the title and that nothing here can derive, so
-        it is carried over instead. The metadata region is filler that
-        nothing reads.
-        """
         if not FULL:
             self.skipTest("set KEYSMITH_CORPUS=1 for the large samples")
         retail = sample("mw3-mp")
@@ -749,18 +633,11 @@ class TheFakeSignedFromRetail(unittest.TestCase):
                             real.raw[start:real.sce.header_length])
 
     def test_building_the_same_binary_twice_gives_the_same_file(self):
-        """The filler is derived from the ELF rather than drawn at random.
-
-        A user comparing two builds of the same patch should see no
-        difference, and a difference that means nothing is the worst kind to
-        have to account for.
-        """
         item, elf, first = self.built("mw3-eboot")
         second = keysmith.fake_sign(elf, item.path, item.klicensee)
         self.assertEqual(first, second)
 
     def test_giving_the_name_it_already_has_reproduces_its_own_hashes(self):
-        """A hash recomputed and agreeing is checked; a copied one is not."""
         item, elf, plain = self.built("mw3-eboot")
         named = keysmith.fake_sign(elf, item.path, item.klicensee,
                                    filename="EBOOT.BIN")
@@ -768,7 +645,6 @@ class TheFakeSignedFromRetail(unittest.TestCase):
                          keysmith.inspect(plain).npdrm.pack())
 
     def test_a_new_name_moves_the_cid_fn_hash_and_the_ci_hash_with_it(self):
-        """The CI hash covers the CID_FN hash, so one cannot move alone."""
         item, elf, plain = self.built("mw3-eboot")
         renamed = keysmith.fake_sign(elf, item.path, item.klicensee,
                                      filename="default_mp.self")
@@ -809,7 +685,6 @@ class TheFakeSignedFromRetail(unittest.TestCase):
         self.assertIn("already fake signed", str(caught.exception))
 
     def test_a_patched_black_ops_one_binary_goes_in_and_comes_out(self):
-        """The case this was written for, on a real patched file."""
         if not FULL:
             self.skipTest("set KEYSMITH_CORPUS=1 for the large samples")
         need_keys()
@@ -827,12 +702,6 @@ class TheFakeSignedFromRetail(unittest.TestCase):
         self.assertFalse(described.npdrm_is_zeroed)
 
     def test_true_ancestors_unfself_reads_what_this_writes(self):
-        """An external gate, by a tool that knows nothing of this package.
-
-        unfself.exe is a Windows process and cannot open a /home path, so it
-        and the file both go into one scratch directory and it is run from
-        inside that with plain relative names.
-        """
         import shutil
         import subprocess
         import tempfile
@@ -868,15 +737,6 @@ class TheFakeSignedFromRetail(unittest.TestCase):
 
 
 class TheKeyRevisionAFileIsRebuiltAt(unittest.TestCase):
-    """Re-signing against a keyset that is not the template's own.
-
-    PS3HEN runs on 4.8x firmware and loads a SELF through the 3.55-era
-    keyset, so a HEN console wants key revision 0x000A. The gate is a
-    third party's
-    published binaries: a CFW build and a HEN build of the same Modern
-    Warfare 2 ELF, shipped side by side for all seven regions.
-    """
-
     def paired(self, build, region="bles00683", name="default_mp.self",
               folder="release"):
         need_keys()
@@ -886,7 +746,6 @@ class TheKeyRevisionAFileIsRebuiltAt(unittest.TestCase):
         return path
 
     def test_the_paired_builds_are_one_elf_signed_at_two_key_revisions(self):
-        """Neither is fake signed and the payload is the same file."""
         cfw = keysmith.read(self.paired("cfw"))
         hen = keysmith.read(self.paired("hen"))
         self.assertFalse(cfw.is_fake_signed)
@@ -897,8 +756,6 @@ class TheKeyRevisionAFileIsRebuiltAt(unittest.TestCase):
                          keysmith.decrypt(self.paired("cfw"), corpus.IW_KLIC))
 
     def test_the_npdrm_block_is_the_same_on_both_of_the_paired_builds(self):
-        """Every byte of it, the pad at 0x40 included, so the HEN form is not
-        a differently identified file."""
         from ps3tools.keysmith.structs import CONTROL_NPDRM
         blocks = []
         for build in ("cfw", "hen"):
@@ -919,7 +776,6 @@ class TheKeyRevisionAFileIsRebuiltAt(unittest.TestCase):
         self.assertEqual(rebuilt.keyset.self_type, "NPDRM")
 
     def test_the_revision_a_hen_console_wants_is_the_one_they_ship(self):
-        """The number is read off his binary rather than written down here."""
         item = sample("mw2-mp")
         if not FULL:
             self.skipTest("set KEYSMITH_CORPUS=1 for the large samples")
@@ -942,8 +798,6 @@ class TheKeyRevisionAFileIsRebuiltAt(unittest.TestCase):
         self.assertEqual(keysmith.decrypt(rebuilt, item.klicensee), elf)
 
     def test_only_the_wrapping_changes_and_the_file_goes_back(self):
-        """Signing the 0x000A file's ELF back through the retail template
-        gives the retail bytes, so nothing under the wrapping moved."""
         item = sample("mw2-eboot")
         original = open(item.path, "rb").read()
         elf = keysmith.decrypt(item.path, item.klicensee)
@@ -955,17 +809,6 @@ class TheKeyRevisionAFileIsRebuiltAt(unittest.TestCase):
         self.assertEqual(back, original)
 
     def test_the_metadata_key_the_file_carries_is_the_one_it_had(self):
-        """The key and the counter the metadata is encrypted under are kept.
-
-        This used to assert the whole key table came back unchanged, which
-        was true only while signing at another revision left the section
-        bytes alone. A file signed for PS3HEN has its loaded sections
-        compressed, so the bytes move and the per-section hashes in that
-        table move with them, and it has its section table built from the
-        ELF, so it has sections the template never had and a table with room
-        for their keys. The key and the counter are what this is about and
-        they are untouched.
-        """
         item = sample("mw2-eboot")
         klic = bytes.fromhex(item.klicensee)
         before = keysmith.read(item.path)
@@ -979,17 +822,6 @@ class TheKeyRevisionAFileIsRebuiltAt(unittest.TestCase):
         self.assertGreater(len(second.keys), len(first.keys))
 
     def test_signing_for_hen_compresses_the_sections_worth_compressing(self):
-        """The fourth thing that makes a file a PS3HEN file.
-
-        Every HEN build surveyed stores a section compressed wherever that
-        makes it smaller and stores it as it stands wherever it does not,
-        which is what the four uncompressed sections of their default_mp.self
-        have in common: 0, 4, 0x20 and 0x40 bytes, and only the last of those
-        is worth packing at all. Every custom firmware build compresses
-        nothing, across twenty-eight files. It was taken for a build choice,
-        and a patch with the other three differences right black screened a
-        real console the moment the patched binary loaded.
-        """
         item = sample("mw2-eboot")
         klic = bytes.fromhex(item.klicensee)
         elf = keysmith.decrypt(item.path, item.klicensee)
@@ -1040,8 +872,6 @@ class TheKeyRevisionAFileIsRebuiltAt(unittest.TestCase):
         self.assertIn("0x0099", str(caught.exception))
 
     def test_the_fake_signed_marker_is_refused_as_a_key_revision(self):
-        """0x8000 is what a fake-signed SELF carries where a revision goes,
-        and there is no keyset behind it."""
         item = sample("mw2-eboot")
         elf = keysmith.decrypt(item.path, item.klicensee)
         with self.assertRaises(keysmith.SigningFailed) as caught:
@@ -1051,8 +881,6 @@ class TheKeyRevisionAFileIsRebuiltAt(unittest.TestCase):
 
 
 class TheErrors(unittest.TestCase):
-    """Every failure names the file, the field and what was expected."""
-
     def test_the_message_carries_all_three(self):
         error = keysmith.SceError("it went wrong", path="a.self",
                                   field="magic", expected=0x53434500,
@@ -1075,19 +903,6 @@ if __name__ == "__main__":
 
 
 class TheMinimumFirmwareMovesWithTheKeyRevision(unittest.TestCase):
-    """Re-signing to another keyset moves the firmware field with it.
-
-    The field tracks the keyset across every retail file here: 0x0010 carries
-    36000, which is 3.60, 0x0019 carries 40000 and 0x001C carries 42000.
-    the third party's PS3HEN builds of Modern Warfare 2 carry 35500, which is
-    3.55 and belongs with 0x000A, and he set it deliberately, because his own
-    custom firmware builds of the same binary leave it at zero.
-
-    Leaving 3.60 in a file signed against the 3.55 keyset says two different
-    things about one file, and this is the field that says which firmware will
-    load it.
-    """
-
     def firmware_of(self, blob):
         from ps3tools.keysmith.structs import CONTROL_DIGEST
         parsed = keysmith.read(blob)
@@ -1110,8 +925,6 @@ class TheMinimumFirmwareMovesWithTheKeyRevision(unittest.TestCase):
                          original)
 
     def test_a_revision_nobody_has_measured_leaves_the_field_alone(self):
-        """A wrong minimum firmware is a file the console refuses for a
-        reason nothing on screen would explain, so it is never guessed."""
         from ps3tools.keysmith import sign as _unused                # noqa
         import ps3tools.keysmith.sign
         signing = sys.modules["ps3tools.keysmith.sign"]
@@ -1136,19 +949,6 @@ class TheMinimumFirmwareMovesWithTheKeyRevision(unittest.TestCase):
 
 
 class TheControlFlagsAHenBuildCarries(unittest.TestCase):
-    """The flags were surveyed before they were written.
-
-    All fourteen of the PS3HEN binaries carry the same value,
-    seven regions across both the multiplayer and the campaign trees. All
-    fourteen of his custom firmware builds are zero, and so is every stock
-    retail file here. Every HEN build sets it, nothing else does, and it never
-    varies, which is what makes it part of the build rather than noise.
-
-    What the two bytes mean is not known. They are reproduced because the
-    survey says they belong, which is a different thing from understanding
-    them.
-    """
-
     HEN_FLAGS = bytes.fromhex("40" + "00" * 30 + "02")
     PAIRED_BUILDS = os.path.join(corpus.HOME, "IW4-Binaries")
 
@@ -1210,31 +1010,8 @@ class TheControlFlagsAHenBuildCarries(unittest.TestCase):
 
 
 class TheSectionTableAHenBuildCarries(unittest.TestCase):
-    """The fifth difference, and the one a console found the hard way.
-
-    The custom firmware builds in the survey were made with scetool's
-    skip-sections option, so each one describes only some of its eight
-    program headers: five in default_mp.self and three in default.self.
-    Every one of the fourteen PS3HEN builds describes all eight. So a table
-    copied out of a custom firmware template does not describe the file a HEN
-    console has to be given, and at key revision 0x000A the table is built
-    from the ELF instead.
-
-    A patch with the other four differences right went on to a real HEN
-    console cleanly and black screened at the moment the patched binary
-    loaded, which is what sent the survey looking for a fifth.
-
-    The gate is the same as for the other four: the custom firmware build of
-    a pair, re-signed here at 0x000A, against the HEN build the same third
-    party shipped beside it.
-    """
-
     PAIRED_BUILDS = os.path.join(corpus.HOME, "IW4-Binaries")
 
-    #: Two regions of the multiplayer binary and one of the campaign one. The
-    #: campaign pair is in there because its custom firmware build describes
-    #: three sections rather than five, so a rebuild fitted to the
-    #: multiplayer template would not fit it.
     PAIRS = (
         ("release", "blus30377", "default_mp.self"),
         ("release", "bles00683", "default_mp.self"),
@@ -1249,7 +1026,6 @@ class TheSectionTableAHenBuildCarries(unittest.TestCase):
         return path
 
     def resigned(self, tree, region, name):
-        """The custom firmware build of a pair, re-signed for PS3HEN."""
         path = self.paired(tree, region, "cfw", name)
         elf = keysmith.decrypt(path, corpus.IW_KLIC)
         return keysmith.read(keysmith.sign(elf, path, corpus.IW_KLIC,
@@ -1260,14 +1036,6 @@ class TheSectionTableAHenBuildCarries(unittest.TestCase):
         return parsed.decrypt_metadata(bytes.fromhex(corpus.IW_KLIC))
 
     def plaintext(self, parsed, metadata, section):
-        """One section's bytes with the encryption taken back off.
-
-        The ciphertext cannot match theirs and is not meant to: every
-        encrypted section here is encrypted under a key generated at random,
-        because the key travels in the file beside the data it covers and
-        nothing outside the file has to agree with it. What has to match is
-        what the console has after decrypting.
-        """
         blob = parsed.raw[section.data_offset:
                           section.data_offset + section.data_size]
         if section.encrypted == 3:
@@ -1276,14 +1044,6 @@ class TheSectionTableAHenBuildCarries(unittest.TestCase):
         return blob
 
     def fields_of(self, parsed):
-        """Every field of a file that does not depend on random material.
-
-        The key table is left out because it is random by design, and the
-        signature is left out because it covers that table and is made
-        with a random nonce, so neither build signs the same input; both
-        have tests of their own below. Everything else in the file is in
-        here, the section plaintexts included.
-        """
         metadata = self.metadata_of(parsed)
         fields = {"file size": len(parsed.raw)}
         for name in ("key_revision", "header_type", "metadata_offset",
@@ -1323,7 +1083,6 @@ class TheSectionTableAHenBuildCarries(unittest.TestCase):
         return fields
 
     def test_the_two_builds_of_one_elf_describe_different_sections(self):
-        """The evidence the rest of this rests on, read off their files."""
         cfw = self.metadata_of(keysmith.read(
             self.paired("release", "blus30377", "cfw", "default_mp.self")))
         hen = self.metadata_of(keysmith.read(
@@ -1338,7 +1097,6 @@ class TheSectionTableAHenBuildCarries(unittest.TestCase):
                          (9, 0x46))
 
     def test_a_re_signed_custom_firmware_build_matches_theirs(self):
-        """Field for field, on three pairs, everything but the signature."""
         if not FULL:
             self.skipTest("set KEYSMITH_CORPUS=1 for the large samples")
         ran = 0
@@ -1365,21 +1123,13 @@ class TheSectionTableAHenBuildCarries(unittest.TestCase):
                          list(range(built.elf_header.phnum)))
         table = [s for s in metadata.sections if s.section_type == 1]
         self.assertEqual(len(table), 1)
-        # One past the sections written, which is what both of their builds
-        # carry: 6 where five sections are written and 9 where eight are.
-        # Since every program header is written here the gap could as well be
-        # counted from the last index, and the two rules cannot be told apart
-        # from any file on hand.
         self.assertEqual(table[0].index, len(loaded) + 1)
-        # The SELF header is the only place that says where the section
-        # header table is, and it has moved.
         self.assertEqual(table[0].data_offset, built.self_header.shdr_offset)
         self.assertEqual(
             table[0].data_size,
             built.elf_header.shnum * built.elf_header.shentsize)
 
     def test_the_key_table_is_as_long_as_those_sections_need(self):
-        """Eight slots for an encrypted section and six for a plain one."""
         item = sample("mw2-eboot")
         elf = keysmith.decrypt(item.path, item.klicensee)
         built = keysmith.read(keysmith.sign(elf, item.path, item.klicensee,
@@ -1397,8 +1147,6 @@ class TheSectionTableAHenBuildCarries(unittest.TestCase):
                                 section.index)
 
     def test_the_header_is_as_long_as_the_new_table_makes_it(self):
-        """header_length has to move with the table, or the first section
-        lands inside the header that describes it."""
         item = sample("mw2-eboot")
         elf = keysmith.decrypt(item.path, item.klicensee)
         built = keysmith.read(keysmith.sign(elf, item.path, item.klicensee,
@@ -1412,16 +1160,6 @@ class TheSectionTableAHenBuildCarries(unittest.TestCase):
                          len(built.raw) - built.sce.header_length)
 
     def test_the_signature_is_the_one_field_that_cannot_be_copied(self):
-        """It is made rather than matched, and the field is the same size.
-
-        The custom firmware template carries zeros there, because scetool
-        left it at zero on a revision it has no private key for. Theirs
-        carries a real signature and so does the rebuild, and the two cannot
-        be the same bytes: what is signed includes the key table, which is
-        random by design in their build and in this one, so the two builds
-        are not even signing the same input. The test that matters is that
-        each verifies, and it is in TheSignatureAFileCarries below.
-        """
         if not FULL:
             self.skipTest("set KEYSMITH_CORPUS=1 for the large samples")
         tree, region, name = self.PAIRS[0]
@@ -1438,22 +1176,7 @@ class TheSectionTableAHenBuildCarries(unittest.TestCase):
 
 
 class TheCurveTable(unittest.TestCase):
-    """data/ldr_curves, and the reading of it that the arithmetic confirms.
-
-    The file is 7744 bytes, which is 64 entries of 121, and a keyset's ctype
-    selects one. Every byte of it is stored complemented, which is the part
-    that costs an evening and is not a thing to take on trust. These are the
-    checks that settled it, and they are all external: the numbers are
-    naehrwert's file and the tests are arithmetic on them.
-    """
-
     def primes(self):
-        """Miller-Rabin over the small bases, which is decisive at 160 bits.
-
-        Deterministic for these sizes with the bases below in practice, and
-        a composite slipping through would only make the test pass where it
-        should fail, never the reverse.
-        """
         def prime(number):
             if number < 2:
                 return False
@@ -1478,12 +1201,6 @@ class TheCurveTable(unittest.TestCase):
         return prime
 
     def test_every_entry_is_a_curve_once_the_bytes_are_complemented(self):
-        """Four checks on all sixty-four, and every one of them passes.
-
-        The prime field is prime, a is exactly p - 3 the way a curve of this
-        family has it, the base point satisfies the curve equation, and the
-        order is prime as well and takes the base point to infinity.
-        """
         need_curves()
         prime = self.primes()
         curves = ecdsa.load()
@@ -1498,17 +1215,6 @@ class TheCurveTable(unittest.TestCase):
                     ecdsa.multiply(curve, curve.order, curve.g))
 
     def test_no_offset_in_the_raw_file_holds_a_prime_field(self):
-        """The other half of the evidence, which is that the raw bytes hold
-        no curve anywhere.
-
-        Read as they stand, the six field offsets are composite in all but a
-        handful of the sixty-four entries, which is what chance gives: two
-        entries at offset 20 and two at offset 101, and nothing anywhere else.
-        Complemented, offset 0 is prime in all sixty-four and so is the
-        order. Every twenty and twenty-one byte window at every byte offset
-        was tested the same way while this was being worked out and no offset
-        in the file does better than three.
-        """
         need_curves()
         prime = self.primes()
         raw = open(ecdsa.default_path(), "rb").read()
@@ -1527,13 +1233,6 @@ class TheCurveTable(unittest.TestCase):
                          entries)
 
     def test_the_high_byte_of_every_order_is_zero_once_complemented(self):
-        """Which is why the raw file carries 0xFF there.
-
-        The field is twenty-one bytes and every order in the table fits in
-        twenty, so the byte in front of it is zero and the raw file shows
-        its complement. The vsh table has no such byte and its entries are
-        one shorter.
-        """
         need_curves()
         raw = open(ecdsa.default_path(), "rb").read()
         for index in range(len(raw) // ecdsa.LDR_CURVE_BYTES):
@@ -1544,14 +1243,6 @@ class TheCurveTable(unittest.TestCase):
             self.assertLessEqual(curve.order.bit_length(), 160)
 
     def test_every_private_key_in_the_keys_file_matches_its_public_key(self):
-        """The check that ties the two files together.
-
-        The private key times the base point of the curve the same keyset's
-        ctype names is the public key that keyset carries. Twenty-seven
-        keysets in the file have a private key and all twenty-seven of them
-        pass, which is the strongest statement available that both the
-        table's layout and its complement are read right.
-        """
         need_curves()
         store = keys.load()
         ran = 0
@@ -1568,13 +1259,6 @@ class TheCurveTable(unittest.TestCase):
         self.assertGreater(ran, 20)
 
     def test_the_four_npdrm_revisions_with_a_private_key_are_named(self):
-        """0x000A is the one PS3HEN wants and it is not the only one.
-
-        The keys file holds a real private key for NPDRM revisions 0x0001,
-        0x0004, 0x0007 and 0x000A, and zeros for every other. This is what
-        decides whether a rebuild signs or carries, so it is read off the
-        file rather than written down in the code.
-        """
         need_keys()
         store = keys.load()
         signable = sorted(keyset.revision for keyset in store.keysets
@@ -1584,8 +1268,6 @@ class TheCurveTable(unittest.TestCase):
         self.assertEqual(signable, [0x0001, 0x0004, 0x0007, 0x000A])
 
     def test_a_ctype_past_the_end_of_the_table_is_refused(self):
-        """Rather than masked down into it, which would sign against a curve
-        nobody chose."""
         need_curves()
         with self.assertRaises(keysmith.SigningFailed) as caught:
             ecdsa.curve(64)
@@ -1593,15 +1275,6 @@ class TheCurveTable(unittest.TestCase):
 
 
 class TheSignatureAFileCarries(unittest.TestCase):
-    """Signing, checked against signatures this package did not make.
-
-    Two external gates. Sony signed every retail file in the corpus, and
-    scetool signed all fourteen PS3HEN builds in the survey with the private
-    key the keys file holds for revision 0x000A. Both verify here, which is
-    what says the scheme, the curve, the hash and the bytes that go into it
-    are all right. Only then is a signature made here worth anything.
-    """
-
     PAIRED_BUILDS = os.path.join(corpus.HOME, "IW4-Binaries")
 
     def hen_builds(self):
@@ -1628,7 +1301,6 @@ class TheSignatureAFileCarries(unittest.TestCase):
                             ecdsa.digest_of(covered), signature)
 
     def test_the_signature_scetool_wrote_on_a_hen_build_verifies(self):
-        """All fourteen of them, seven regions across both trees."""
         need_curves()
         for path in self.hen_builds():
             with self.subTest(build=os.path.relpath(path,
@@ -1636,12 +1308,6 @@ class TheSignatureAFileCarries(unittest.TestCase):
                 self.assertTrue(self.verifies(path, corpus.IW_KLIC))
 
     def test_the_signature_sony_wrote_on_a_retail_file_verifies(self):
-        """Across three key revisions, four titles and both regions.
-
-        Nothing in this package made these and nothing in it can: the
-        private key is Sony's. What it can do is check them, and a checker
-        that accepts fifteen real signatures is a checker.
-        """
         need_curves()
         ran = 0
         for item in chosen():
@@ -1654,7 +1320,6 @@ class TheSignatureAFileCarries(unittest.TestCase):
             self.skipTest("none of the corpus is on this machine")
 
     def test_a_signature_over_a_header_that_moved_does_not_verify(self):
-        """Otherwise the check above would pass on anything."""
         need_curves()
         item = sample("mw2-eboot")
         parsed = keysmith.read(item.path)
@@ -1671,8 +1336,6 @@ class TheSignatureAFileCarries(unittest.TestCase):
                     ecdsa.digest_of(bytes(moved)), signature))
 
     def test_a_signature_with_a_half_of_zero_does_not_verify(self):
-        """Which is what a custom firmware build carries, and it is what a
-        console checking signatures would refuse."""
         need_curves()
         item = sample("mw2-eboot")
         parsed = keysmith.read(item.path)
@@ -1683,12 +1346,6 @@ class TheSignatureAFileCarries(unittest.TestCase):
             bytes(signing.SIGNATURE_BYTES)))
 
     def test_a_file_signed_here_for_hen_verifies_against_the_public_key(self):
-        """The gate this whole path exists for.
-
-        Built from a retail template at key revision 0x000A and checked the
-        same way their builds are checked, against the public key in the
-        keyset the file names.
-        """
         need_curves()
         item = sample("mw2-eboot")
         elf = keysmith.decrypt(item.path, item.klicensee)
@@ -1704,8 +1361,6 @@ class TheSignatureAFileCarries(unittest.TestCase):
             ecdsa.digest_of(covered), signature))
 
     def test_a_re_signed_custom_firmware_build_verifies_like_theirs(self):
-        """Their HEN build and this rebuild of the custom firmware one it
-        ships beside, both checked against the same public key."""
         need_curves()
         if not FULL:
             self.skipTest("set KEYSMITH_CORPUS=1 for the large samples")
@@ -1726,19 +1381,6 @@ class TheSignatureAFileCarries(unittest.TestCase):
 
     def test_the_nonce_scetool_signed_with_is_a_different_one_every_time(
             self):
-        """Which is why a signature made here cannot match one of theirs.
-
-        ECDSA takes a nonce and a signature says nothing about which one was
-        used, unless the private key is to hand. Here it is, so the nonce
-        comes straight back out of each signature, and all fourteen builds
-        used a different one. A fixed nonce is a known habit of PS3 tooling
-        and it would have made a byte-for-byte match possible; this says
-        plainly that scetool does not have it.
-
-        The input differs between their build and a rebuild here in any case,
-        because both put random per-section keys in the table that the
-        signature covers.
-        """
         need_curves()
         store = keys.load()
         keyset = [item for item in store.keysets
@@ -1752,16 +1394,12 @@ class TheSignatureAFileCarries(unittest.TestCase):
             covered, signature = signature_input(parsed, corpus.IW_KLIC)
             r, s = ecdsa.split(signature)
             value = int.from_bytes(ecdsa.digest_of(covered), "big")
-            # k comes out of the signing equation, s = (z + r * d) / k, once
-            # d is known.
             nonces.add((value + r * private)
                        * pow(s, -1, curve.order) % curve.order)
         self.assertEqual(len(nonces), len(self.hen_builds()))
         self.assertNotIn(0, nonces)
 
     def test_the_same_nonce_gives_the_same_signature_twice(self):
-        """The nonce is the only thing that moves, so fixing it fixes the
-        signature. This is what makes the arithmetic testable at all."""
         need_curves()
         store = keys.load()
         keyset = [item for item in store.keysets
@@ -1776,8 +1414,6 @@ class TheSignatureAFileCarries(unittest.TestCase):
         self.assertTrue(ecdsa.verify(curve, keyset.public, digest, first))
 
     def test_two_signatures_over_one_digest_differ_and_both_verify(self):
-        """Because the nonce is drawn fresh each time, the way scetool's
-        is."""
         need_curves()
         store = keys.load()
         keyset = [item for item in store.keysets
@@ -1792,12 +1428,6 @@ class TheSignatureAFileCarries(unittest.TestCase):
                                          signature))
 
     def test_a_retail_rebuild_carries_the_signature_it_came_with(self):
-        """The retail path does not sign and must not start.
-
-        No keyset for a retail key revision has a private key, and the
-        byte-identical round trip depends on the field coming back out as it
-        went in.
-        """
         need_curves()
         item = sample("mw2-eboot")
         template = keysmith.read(item.path)

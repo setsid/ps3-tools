@@ -1,5 +1,3 @@
-"""The analysis layer must survive its own passes being missing or broken."""
-
 import sys
 
 from support import FixtureCase, fixture_path

@@ -1,9 +1,3 @@
-"""End to end, against the mock console on 127.0.0.1 and nothing else.
-
-Every server these tests talk to is started by the test itself and bound to the
-loopback address. No test in this repo targets a real IP.
-"""
-
 import ftplib
 import os
 import tempfile
@@ -22,8 +16,6 @@ from ps3diag.transport import FtpLister, HttpProbe
 
 
 class Harness(FixtureCase):
-    """Starts a mock console and wires the real transport at it."""
-
     routes = None
     listings = None
     files = None
@@ -52,11 +44,6 @@ class Harness(FixtureCase):
                           ftp=self.lister(), run_timeout=120, **kwargs)
 
     def identify(self, categories=None, **kwargs):
-        """The same run with the per-image identification switched on.
-
-        It is off by default now, so every test about what comes out of a disc
-        image has to ask for it the way the screen's tick box does.
-        """
         options = dict(kwargs.pop("options", None) or {})
         options["identify_isos"] = True
         return self.collect(categories, options=options, **kwargs)
@@ -127,9 +114,6 @@ class FullRun(Harness):
         self.assertTrue(self.artefacts.names("crash_reports/core*"))
 
     def test_both_user_folders_under_home_were_walked(self):
-        # Two local users, and only the one who has signed in to PSN has an
-        # np_cache.dat. Telling those two apart is what a report needs to
-        # settle an argument about the Black Ops 1 fix.
         facts = self.artefacts.facts("accounts")
         self.assertEqual(facts["user_count"], 2)
         self.assertEqual(facts["with_np_cache"], 1)
@@ -167,12 +151,6 @@ class FullRun(Harness):
             self.assertNotIn(verb, forbidden, command)
 
     def test_a_disc_image_is_only_ever_read_in_ranges_never_downloaded(self):
-        """Identification reads a few blocks out of an image and stops.
-
-        A bare RETR on an image would pull tens of gigabytes, so every RETR on
-        an .iso has to be a ranged read: preceded by a REST, which is what
-        makes it start at an offset and be abandoned rather than completed.
-        """
         commands = self.console.ftp.commands
         for index, command in enumerate(commands):
             if not command.upper().startswith("RETR"):
@@ -185,17 +163,11 @@ class FullRun(Harness):
 
 
 class RangedIsoIdentification(Harness):
-    """A real image, served over the mock, read a few blocks at a time."""
-
     IMAGE = "/dev_hdd0/PS3ISO/Call of Duty - Modern Warfare 3 [BLES01428].iso"
 
     def setUp(self):
         from make_fixtures import build_ps3_bridge
-        # Padded out to something big enough that reading the lot would be
-        # obvious in the byte count asserted below.
         self.image = build_ps3_bridge(pad_to=24 * 1024 * 1024)
-        # resolve() rather than fixture() over each value: the table holds
-        # literal bytes as well as fixture names.
         served = resolve(DEFAULT_FILES)
         served[self.IMAGE] = self.image
         self.__class__.files = served
@@ -228,8 +200,6 @@ class RangedIsoIdentification(Harness):
 
 
 class IsoIdentificationDegrading(Harness):
-    """The console refuses the ranged read. The inventory must survive it."""
-
     def test_it_falls_back_to_the_file_name(self):
         artefacts = ArtefactSet.from_run(
             self.identify(["storage", "games"]))
@@ -237,8 +207,6 @@ class IsoIdentificationDegrading(Harness):
         self.assertIsNotNone(payload)
         rows = payload["isos"]
         self.assertTrue(rows)
-        # Nothing in the default mock serves image bytes, so every one of these
-        # has to come back named from its filename with a reason recorded.
         for row in rows:
             self.assertIn(row["method"], ("filename", "none"))
             self.assertTrue(row["reason"])
@@ -253,13 +221,6 @@ class IsoIdentificationDegrading(Harness):
 
 
 class OneAccountWithNpCache(Harness):
-    """The console the Black Ops 1 report was written about.
-
-    One local user, numbered 00000001, with np_cache.dat sitting in the folder
-    the fix looks in. A dump of this console has to say so in as many words,
-    because the screen told its owner that no account had that file.
-    """
-
     listings = {
         "/dev_hdd0/home/": ("ftp", "list_home_one_user.txt"),
         "/dev_hdd0/home/00000001/": ("ftp", "list_home_user1.txt"),
@@ -289,14 +250,6 @@ class OneAccountWithNpCache(Harness):
         self.assertIn("np_cache.dat", summary)
 
     def test_the_summary_survives_redaction_with_its_words_intact(self):
-        """Redaction runs over the summary and must leave this section alone.
-
-        The online ID rule counts a bare "user" as a label and replaces the
-        word after it, so a heading of "USER ACCOUNTS" reached the zip as
-        "USER [ONLINE-ID-95cca5a0]" and "2 user folders" lost the word
-        "folders". Nothing in this section is an identifier, so nothing in it
-        should come out as a placeholder.
-        """
         with tempfile.TemporaryDirectory() as folder:
             path, _counts = report.write_zip(self.artefacts, folder)
             with zipfile.ZipFile(path) as archive:
@@ -308,23 +261,16 @@ class OneAccountWithNpCache(Harness):
         self.assertNotIn("[ONLINE-ID-", section)
         self.assertNotIn("[CONSOLE-NAME-", section)
         self.assertIn("account folder(s)", section)
-        # And the raw listing has to survive it too, or the file names a
-        # helper is reading the dump for are gone.
         self.assertIn("np_cache.dat", listing)
         self.assertIn("localusername", listing)
 
     def test_nothing_in_a_user_folder_is_ever_opened(self):
-        # np_cache.dat holds the account ID and the online ID, and
-        # localusername holds the name the console shows. A dump gets posted
-        # in a Discord, so the walk reads names and never contents.
         for command in self.console.ftp.commands:
             verb, _, argument = command.partition(" ")
             if verb.upper() in ("RETR", "SIZE"):
                 self.assertNotIn("/dev_hdd0/home", argument, command)
 
     def test_the_transport_would_refuse_to_download_one_anyway(self):
-        # Belt and braces, and the braces are the allowlist: even a collector
-        # written later cannot pull these two down without widening it.
         from ps3diag import transport
         for path in ("/dev_hdd0/home/00000001/np_cache.dat",
                      "/dev_hdd0/home/00000001/localusername"):
@@ -333,8 +279,6 @@ class OneAccountWithNpCache(Harness):
 
 
 class SomethingElseUnderHome(Harness):
-    """An entry that is not eight digits is not a user folder."""
-
     listings = {
         "/dev_hdd0/home/": ("ftp", "list_home_odd.txt"),
         "/dev_hdd0/home/00000001/": ("ftp", "list_home_user1.txt"),
@@ -352,16 +296,11 @@ class SomethingElseUnderHome(Harness):
                          ["notes.txt", "vsh"])
 
     def test_it_is_never_listed(self):
-        # Each listing costs the console its own data connection, and whatever
-        # somebody has left under /dev_hdd0/home is none of this tool's
-        # business.
         for command in self.console.ftp.commands:
             self.assertNotIn("/dev_hdd0/home/vsh", command)
 
 
 class NoHomeFolderAtAll(Harness):
-    """A console with nothing at /dev_hdd0/home. The run carries on."""
-
     listings = {"/dev_hdd0/": ("ftp", "list_dev_hdd0.txt")}
 
     def test_the_category_fails_and_says_why_without_raising(self):
@@ -370,7 +309,6 @@ class NoHomeFolderAtAll(Harness):
         self.assertEqual(by_key["accounts"].status, "failed")
         self.assertTrue(any("/dev_hdd0/home" in note
                             for note in by_key["accounts"].notes))
-        # The point of the test: the category that follows is unharmed.
         self.assertEqual(by_key["webman_config"].status, "ok")
 
     def test_the_zip_is_still_written(self):
@@ -381,12 +319,6 @@ class NoHomeFolderAtAll(Harness):
 
 
 class AHomeListingThatFails(Harness):
-    """The folder is there and the console refuses to list it.
-
-    Not the same answer as an empty console, and reporting it as one is how
-    somebody gets told they have no accounts when they have two.
-    """
-
     def setUp(self):
         super().setUp()
         from mock_webman import MockWebmanFtp
@@ -428,8 +360,6 @@ class Output(Harness):
             self.assertIn("analysis/findings.json", names)
             self.assertTrue([name for name in names
                              if name.startswith("system/")])
-            # The digest has to stand on its own for a helper who never unzips
-            # the rest of it.
             for expected in ("CECH-2503B", "United Kingdom and Ireland",
                              "4.93", "Evilnat", "GAME INVENTORY",
                              "WHAT DID NOT WORK", "ENDPOINTS TRIED"):
@@ -473,10 +403,7 @@ class Output(Harness):
 
 
 class ConsoleThatIsNotThere(FixtureCase):
-    """Nothing listening. The tool must still produce a file and say why."""
-
     def test_every_category_fails_and_nothing_raises(self):
-        # Port 1 on loopback: nothing is listening and nothing can be.
         probe = HttpProbe("127.0.0.1:1", timeout=0.3)
         lister = FtpLister("127.0.0.1", 0.3,
                            factory=lambda: (_ for _ in ()).throw(
@@ -495,8 +422,6 @@ class ConsoleThatIsNotThere(FixtureCase):
 
 
 class HttpUpFtpDown(FixtureCase):
-    """FTP switched off in webMAN, which is a common and confusing state."""
-
     def setUp(self):
         self.http = MockWebmanHttp().start()
         self.addCleanup(self.http.stop)
@@ -513,20 +438,12 @@ class HttpUpFtpDown(FixtureCase):
         self.assertEqual(by_key["network"].status, "ok")
         self.assertEqual(by_key["webman_config"].status, "ok")
         self.assertEqual(by_key["games"].status, "failed")
-        # And it must say what to do about it rather than only that it failed.
         self.assertTrue(any("FTP" in note
                             for note in by_key["games"].notes
                             + by_key["crash_reports"].notes))
 
 
 class UnknownWebmanVersion(Harness):
-    """A console whose every endpoint but the root page is missing.
-
-    This is the case the whole design is built around: the endpoint list is
-    unverified, so the tool must degrade to "here is the raw text" rather than
-    failing.
-    """
-
     routes = {"/": ("http", "root_minimal.html")}
 
     def test_it_does_not_crash_and_keeps_what_it_got(self):
@@ -536,9 +453,6 @@ class UnknownWebmanVersion(Harness):
         self.assertTrue(by_key["system"].artefacts)
 
     def test_an_unreadable_firmware_line_is_recorded_as_unknown(self):
-        # The empty string is kept where every other blank fact is dropped,
-        # so that this console reads as one the tool could not tell about
-        # instead of one it read as stock official firmware.
         artefacts = ArtefactSet.from_run(self.collect(["system"]))
         facts = artefacts.facts("system")
         self.assertIn("firmware_kind", facts)
@@ -552,8 +466,6 @@ class UnknownWebmanVersion(Harness):
 
 
 class FtpLogin(Harness):
-    """Anonymous, once, and the greeting is kept."""
-
     def test_only_an_anonymous_login_is_ever_attempted(self):
         self.collect(["storage"])
         logins = [command for command in self.console.ftp.commands
@@ -571,8 +483,6 @@ class FtpLogin(Harness):
         state = {"dropped": False}
 
         def fault(verb, argument):
-            # Kill the link once, on the first listing, the way an idle console
-            # does. Everything after it must still be collected.
             if verb == "LIST" and not state["dropped"]:
                 state["dropped"] = True
                 return "DROP"
@@ -595,14 +505,6 @@ class Timeout(Harness):
 
 
 class SlowLister:
-    """The real lister with a pause on every listing.
-
-    The mock answers in microseconds, so a stop cannot be measured against it:
-    the run would be over before the test could press anything. A quarter of a
-    second per listing is roughly what a real console costs and is what the
-    inventory used to sit inside for two minutes.
-    """
-
     def __init__(self, inner, delay):
         self._inner = inner
         self._delay = delay
@@ -618,13 +520,6 @@ class SlowLister:
 
 
 class IdentificationIsOptIn(Harness):
-    """Reading inside the images is a separate, slower job from listing them.
-
-    On a real console with 24 images the identification pass was the whole of
-    the two minutes the inventory took, so it is off unless it is asked for and
-    the names, sizes and regions come back either way.
-    """
-
     def test_the_default_run_never_opens_a_disc_image(self):
         result = self.collect(["storage", "games"])
         games = result.by_key("games")
@@ -658,8 +553,6 @@ class IdentificationIsOptIn(Harness):
 
 
 class ProgressInsideACategory(Harness):
-    """One line per category is no progress at all on a slow category."""
-
     def details(self, categories, **kwargs):
         seen = []
         self.collect(categories,
@@ -690,8 +583,6 @@ class ProgressInsideACategory(Harness):
                    and text.startswith("Reading inside image ")]
         self.assertTrue(reading)
         self.assertTrue(reading[0].startswith("Reading inside image 1 of "))
-        # Counted over the images alone: a folder game is not opened and must
-        # not be counted as though it were.
         for text in reading:
             self.assertIn(".iso", text.lower())
 
@@ -710,17 +601,9 @@ class ProgressInsideACategory(Harness):
 
 
 class StoppingMidInventory(Harness):
-    """Stop has to take effect inside a collector, not after it.
-
-    This is the bug as it was reported: Stop was pressed during the game
-    inventory and nothing happened for the rest of the two minutes, because the
-    only check was between categories.
-    """
-
     DELAY = 0.25
 
     def run_until(self, categories, trigger):
-        """Runs, presses Stop the moment trigger says so, and times the rest."""
         lister = SlowLister(self.lister(), self.DELAY)
         stop = threading.Event()
         pressed = []
@@ -745,13 +628,6 @@ class StoppingMidInventory(Harness):
         result, _lister, after, listed_after = self.run_until(
             ["storage", "games"],
             lambda key, text: key == "games" and "item(s)" in text)
-        # One listing may already be in flight when Stop is pressed; nothing
-        # after it may be started. Counting listings rather than seconds is the
-        # point: how many more directories were read is a property of the code,
-        # where elapsed time is a property of how busy the machine is, and
-        # asserting on the latter made this fail under load — exactly when a
-        # flake is least welcome. The loose time bound stays as a backstop
-        # against a regression that hangs outright.
         self.assertLessEqual(listed_after, 1,
                              f"{listed_after} listings ran after Stop")
         self.assertLess(after, 15.0, f"took {after:.1f}s to stop")
@@ -768,7 +644,6 @@ class StoppingMidInventory(Harness):
         self.assertGreater(games.facts["total_items"], 0)
         self.assertTrue(any("Stopped at your request" in note
                             for note in games.notes))
-        # And the whole thing still turns into a file worth sending.
         artefacts = ArtefactSet.from_run(result)
         self.assertTrue(artefacts.game_entries())
         with tempfile.TemporaryDirectory() as folder:
@@ -779,8 +654,6 @@ class StoppingMidInventory(Harness):
         result, lister, _after, _listed = self.run_until(
             ["storage", "games"],
             lambda key, text: key == "games" and "item(s)" in text)
-        # The listing in flight when Stop was pressed is allowed to finish.
-        # Nothing else is: the count is the whole point of a cooperative stop.
         self.assertTrue(lister.listed)
         self.assertTrue(result.stopped)
 

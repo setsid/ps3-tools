@@ -1,22 +1,3 @@
-"""The Monitor tool: the arithmetic, the graph, and the screen that polls.
-
-Three layers, tested at three levels, because the way a graph goes wrong is
-that every layer passes its own test and the picture is still empty.
-
-  * ps3tools/telemetry.py is arithmetic and no Qt. Windows, gaps, axis bounds
-    and the CSV are checked here with plain numbers.
-  * ps3tools/shell/chart.py is painted. It is checked by rendering it to an
-    image and looking for the line, because a widget whose paintEvent is never
-    reached passes every test that only asks it questions.
-  * ps3tools/screens/monitor.py polls. It is built for real and driven with a
-    sampler that talks to nothing, and the tests below insist that the real
-    path calls the graph rather than that the graph works when called by hand.
-
-Nothing here opens a socket. The screen's one seam is its `sampler`, and a
-test that forgot to replace it would fail on a refusing stub rather than go
-looking for a console.
-"""
-
 import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -38,8 +19,6 @@ from ps3tools.screens import monitor
 
 APP = QApplication.instance() or QApplication([])
 
-#: One flat, findable colour per token, so a test can say which token a pixel
-#: was painted from. The real values are the shell's business.
 COLOURS = {token: "#%06x" % (0x0000ff + index * 0x001100)
            for index, token in enumerate(THEME_TOKENS)}
 COLOURS["accent"] = "#ff0000"
@@ -60,8 +39,6 @@ class StubTheme(Theme):
         return False
 
 
-#: What webMAN means by "572.9 GB free", in bytes. Its pages use 1024 as the
-#: thousand and so does every size this program prints.
 FREE_BYTES = 615_146_690_969
 
 
@@ -73,7 +50,6 @@ def facts(cpu=60.0, rsx=62.0, fan=41, free=FREE_BYTES, **extra):
 
 
 def filled(history, count=20, start=None, step=5.0, **kwargs):
-    """count readings, oldest first, step seconds apart."""
     start = time.time() - count * step if start is None else start
     for index in range(count):
         history.append(facts(cpu=55.0 + index, **kwargs),
@@ -82,8 +58,6 @@ def filled(history, count=20, start=None, step=5.0, **kwargs):
 
 
 class TheFigures(unittest.TestCase):
-    """What comes out of a facts dictionary, and how it is written."""
-
     def test_every_graphed_figure_is_read_from_the_facts(self):
         history = telemetry.History()
         reading = history.append(facts())
@@ -102,7 +76,6 @@ class TheFigures(unittest.TestCase):
                          0.0)
 
     def test_free_space_falls_back_to_the_mount_listing(self):
-        """webMAN's sentence is not on every build; the listing is."""
         series = telemetry.series_for("free")
         devices = [{"device": "dev_hdd0", "free_bytes": FREE_BYTES}]
         self.assertAlmostEqual(
@@ -128,7 +101,6 @@ class TheHistory(unittest.TestCase):
         self.assertEqual(history.misses, 1)
 
     def test_a_page_with_none_of_the_figures_on_it_is_also_a_miss(self):
-        """webMAN answered, and answered with nothing worth drawing."""
         history = telemetry.History()
         self.assertIsNone(history.append({"firmware_version": "4.92"}))
         self.assertEqual(len(history), 0)
@@ -141,7 +113,6 @@ class TheHistory(unittest.TestCase):
         self.assertEqual(len(history), 1)
 
     def test_the_window_is_measured_from_the_newest_reading(self):
-        """A console switched off ten minutes ago still shows its last hour."""
         history = telemetry.History()
         end = 10_000.0
         for index in range(10):
@@ -185,7 +156,6 @@ class TheAxis(unittest.TestCase):
         self.assertGreaterEqual(high - low, 10.0)
 
     def test_a_hard_ceiling_is_never_exceeded(self):
-        """A fan at 100% must not produce an axis that goes to 110."""
         low, high = telemetry.bounds([100.0, 40.0], floor=0.0, ceiling=100.0,
                                      least_span=100.0)
         self.assertEqual((low, high), (0.0, 100.0))
@@ -204,7 +174,6 @@ class TheAxis(unittest.TestCase):
         self.assertIn(60, marks)
 
     def test_the_time_axis_uses_steps_people_say(self):
-        """A quarter of an hour labelled every 500 seconds is unreadable."""
         labels = [label for _back, label in telemetry.time_labels(900)]
         self.assertEqual(labels, ["now", "5m", "10m", "15m"])
         self.assertEqual(
@@ -230,8 +199,6 @@ class TheAxis(unittest.TestCase):
 
 
 class TheEpisodes(unittest.TestCase):
-    """Runs of readings above a level, which is what a threshold is about."""
-
     def test_a_run_above_the_level_is_one_episode_with_its_peak(self):
         points = [(0.0, 60.0), (5.0, 82.0), (10.0, 85.0), (15.0, 81.0),
                   (20.0, 70.0)]
@@ -243,8 +210,6 @@ class TheEpisodes(unittest.TestCase):
         self.assertEqual(len(telemetry.episodes(points, 80.0, 12.5)), 2)
 
     def test_a_break_in_the_readings_ends_an_episode(self):
-        """Otherwise a console silent for three minutes is reported as having
-        been above eighty for all of them."""
         points = [(0.0, 85.0), (5.0, 86.0), (600.0, 87.0)]
         found = telemetry.episodes(points, 80.0, 12.5)
         self.assertEqual(len(found), 2)
@@ -298,8 +263,6 @@ class TheTitleSpans(unittest.TestCase):
 
 
 class TheReadingsFile(unittest.TestCase):
-    """What Save writes, read back."""
-
     def round_trip(self, history):
         return telemetry.History.from_csv(history.to_csv(), path="x.csv")
 
@@ -324,8 +287,6 @@ class TheReadingsFile(unittest.TestCase):
         self.assertEqual(list(back.readings[0].values), ["cpu"])
 
     def test_the_columns_are_read_by_name_and_not_by_position(self):
-        """A file whose columns are in another order must not graph the fan
-        as a temperature."""
         text = ("time,fan (%),epoch,cpu (°C)\n"
                 "2023-11-14 22:13:20,44,1700000000,61\n")
         back = telemetry.History.from_csv(text)
@@ -414,9 +375,6 @@ class TheChartArithmetic(unittest.TestCase):
 
 
 class TheChartPaints(unittest.TestCase):
-    """Rendered and then read back, because a paintEvent nobody reaches
-    passes every other kind of test."""
-
     def render(self, chart, width=400, height=200):
         chart.resize(width, height)
         image = QImage(width, height, QImage.Format_RGB32)
@@ -467,8 +425,6 @@ class TheChartPaints(unittest.TestCase):
         self.assertFalse(chart.has_anything())
 
     def test_a_gap_in_the_readings_leaves_a_gap_in_the_line(self):
-        """The count of painted columns drops, because nothing is drawn
-        across a minute the console said nothing about."""
         whole = self.chart_with(("cpu",), count=20)
         broken = self.chart_with(("cpu",), count=20, gap_after=9)
         image = self.render(broken)
@@ -547,7 +503,6 @@ class TheScreen(ScreenCase):
         self.assertEqual(self.screen.status_words(), monitor.NOT_CONNECTED)
 
     def test_opening_it_on_a_connected_console_reads_at_once(self):
-        """A screen that sat empty for the first interval reads as broken."""
         self.connect()
         self.screen.on_enter()
         self.pump()
@@ -557,7 +512,6 @@ class TheScreen(ScreenCase):
         self.assertTrue(self.screen.running)
 
     def test_the_first_read_asks_for_the_free_space_and_later_ones_do_not(self):
-        """The front page lists every game, so it is read rarely."""
         self.connect()
         self.screen.on_enter()
         self.pump()
@@ -580,8 +534,6 @@ class TheScreen(ScreenCase):
         self.assertEqual(len(self.reads), before)
 
     def test_the_timer_is_what_asks_for_the_next_reading(self):
-        """Named here because every other test calls _tick by hand, and a
-        timer that was never connected would pass all of them."""
         self.connect()
         self.screen.on_enter()
         self.pump()
@@ -601,7 +553,6 @@ class TheScreen(ScreenCase):
         self.assertFalse(self.screen.running)
 
     def test_a_different_console_starts_a_new_graph(self):
-        """Two consoles on one line would be a graph that lied."""
         self.connect()
         self.screen.on_enter()
         self.pump()
@@ -708,14 +659,6 @@ class TheScreen(ScreenCase):
 
 
 class EveryGraphHasACaller(ScreenCase):
-    """The reading that arrives is what has to reach the graph.
-
-    Three times in this program something painted correctly when a test called
-    the painter and never once when the program ran, because nothing on the
-    real path called it. So these tests drive the arrival of a reading and
-    then ask the widgets what they hold.
-    """
-
     def test_a_reading_arriving_puts_a_point_on_every_graph(self):
         self.connect()
         self.screen.on_enter()
@@ -746,12 +689,6 @@ class EveryGraphHasACaller(ScreenCase):
         self.assertIn(COLOURS["accent"], legend)
 
     def test_a_reading_arriving_repaints_the_graph_itself(self):
-        """The whole screen is rendered afterwards and the line looked for.
-
-        The screen rather than the graph on its own: a chart inside a layout
-        is given its size by that layout, so resizing the widget by hand and
-        rendering it proves nothing about what somebody sees.
-        """
         self.connect()
         self.answers = [facts(cpu=61.0), facts(cpu=62.0), facts(cpu=63.0)]
         self.screen.on_enter()
@@ -799,16 +736,11 @@ class EveryGraphHasACaller(ScreenCase):
         self.assertIn("4.92", words)
         self.assertIn("BLES01031", words)
         self.assertIn("3h 12m", words)
-        # free_space_text already ends in the word, so it is not said twice.
         self.assertEqual(words.count("free"), 1)
 
 
 class TheHeatList(ScreenCase):
-    """The list under the graphs, which is the only place an episode that
-    ended is still reported."""
-
     def feed(self, rows, interval=5):
-        """Readings straight into the history, at the times given."""
         self.screen._interval = interval
         base = 1_700_000_000.0
         for offset, cpu in rows:
@@ -827,7 +759,6 @@ class TheHeatList(ScreenCase):
         words = self.words()
         self.assertIn("CPU was above 80 °C", words)
         self.assertIn("peaking at 85 °C", words)
-        # First reading above to last reading above, which is what is known.
         self.assertIn("5s", words)
 
     def test_an_episode_still_going_is_said_in_the_present(self):
@@ -837,8 +768,6 @@ class TheHeatList(ScreenCase):
         self.assertIn("so far", words)
 
     def test_only_the_highest_level_crossed_is_listed(self):
-        """An afternoon above seventy must not bury four minutes above
-        eighty."""
         self.feed([(0, 72.0), (5, 74.0), (10, 85.0), (15, 86.0)])
         words = self.words()
         self.assertIn("above 80 °C", words)
@@ -906,11 +835,7 @@ class TheBandUnderTheGraphs(ScreenCase):
         self.assertFalse(self.screen.band.has_anything())
 
 
-
 class TheBandPaints(unittest.TestCase):
-    """Rendered on its own, because a widget inside a layout is given its
-    size by that layout and resizing it by hand proves nothing."""
-
     def band_with(self, rows, span=None):
         band = TitleBand()
         band.set_theme(StubTheme())
@@ -931,13 +856,6 @@ class TheBandPaints(unittest.TestCase):
         return image
 
     def tinted(self, image, token):
-        """Whether anything is painted in this token's colour.
-
-        Tinted rather than matched exactly: a block is a faint fill inside an
-        antialiased rounded edge, so no pixel in it is the token's colour to
-        the byte. The stub colours are pure primaries, so which primary a
-        pixel leans towards is the whole question.
-        """
         wanted = QColor(COLOURS[token])
         for y in range(image.height()):
             for x in range(image.width()):
@@ -969,15 +887,12 @@ class TheBandPaints(unittest.TestCase):
         self.assertFalse(self.tinted(image, "accent"))
 
     def test_a_game_the_console_held_for_one_reading_is_still_visible(self):
-        """A block a fraction of a pixel wide is a launch nobody can see."""
         band = self.band_with([(0, ""), (5, "BLES01031")] +
                               [(10 + index * 5, "") for index in range(60)])
         self.assertTrue(self.tinted(self.render(band), "accent"))
 
 
 class TheSavedFile(ScreenCase):
-    """Save writes it, Open reads it back."""
-
     def saved(self, folder):
         path = os.path.join(folder, "readings.csv")
         self.assertTrue(self.screen.save_csv(path))
@@ -1058,8 +973,6 @@ class TheSavedFile(ScreenCase):
         self.assertTrue(self.screen.running)
 
     def test_coming_back_to_the_screen_leaves_a_file_alone(self):
-        """Somebody looking at a saved afternoon must not lose it by
-        stepping away and back."""
         self.connect()
         self.screen.on_enter()
         self.pump()
@@ -1085,9 +998,6 @@ class TheSavedFile(ScreenCase):
 
 
 class TheKeepRecordingTick(ScreenCase):
-    """Off by default, and the one way this tool reads a console that is not
-    the screen in front of somebody."""
-
     def test_it_is_off_to_start_with(self):
         self.assertFalse(self.screen.keep_box.isChecked())
 
@@ -1128,8 +1038,6 @@ class TheKeepRecordingTick(ScreenCase):
 
 
 class TheReader(unittest.TestCase):
-    """read_sample, with a probe that answers from a string."""
-
     PAGE = ("<html>CPU: 61.5&deg;C RSX: 64&deg;C FAN: 41% "
             "Firmware: 4.92 HEN HDD: 572.9 GB free "
             "<a href='/play.ps3?BLES01031'>x</a></html>")
@@ -1171,8 +1079,6 @@ class TheReader(unittest.TestCase):
             probe_factory=self.probe_factory(
                 {"/": self.PAGE, "/cpursx.ps3": self.PAGE}, asked))
         self.assertEqual(asked, ["/", "/cpursx.ps3"])
-        # parse_size reads webMAN's GB as 1024 cubed, and the free space
-        # series divides by the same, so the graph says 572.9 as well.
         self.assertEqual(found["hdd_free_bytes"], 615_146_690_969)
         self.assertAlmostEqual(
             telemetry.value_of(found, telemetry.series_for("free")),

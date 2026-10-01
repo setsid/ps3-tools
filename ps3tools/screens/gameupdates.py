@@ -1,29 +1,3 @@
-"""The game updates screen.
-
-It lists every game installed on the console, asks Sony what the newest title
-update for each one is, and offers to fetch and install the ones that are
-behind. Nothing is ticked when the list appears: this screen downloads several
-hundred megabytes and writes it to somebody's console, and a screen that
-arrives with work already selected is a screen that gets one accidental click
-away from doing all of it.
-
-Three things about it are not decoration.
-
-The console's packages folder is listed before anything starts, and what is in
-it is shown. The install call installs the whole folder rather than a named
-file, so anything already sitting there gets installed alongside the update.
-This screen says what it found and makes the user agree to it; it never
-installs a stranger's package quietly on their behalf.
-
-Every downloaded file is checked against the sha1 in Sony's list before it goes
-anywhere near the console. That check lives in ps3tools.updates.deliver and a
-mismatch stops the whole thing. This screen's part is only to report it.
-
-The install call itself has never been fired against a console by anybody. The
-screen says so in the words it uses afterwards: the console was asked, and
-being asked is all this program can honestly claim.
-"""
-
 import html
 
 from PySide6.QtCore import Qt
@@ -43,16 +17,10 @@ from ps3tools.shell.screen import Screen
 
 COLUMNS = ["Game", "Title ID", "Installed", "Newest", "Size", ""]
 
-#: The header over the summary block while there is nothing to count.
 DETAIL_SUMMARY = "What this scan found"
 
 
 def _detail_summary(counts):
-    """One line saying what is inside the block, so it can be left closed.
-
-    Numbers rather than a word like "details": the question somebody has is
-    whether anything in there needs them, and 2 unread answers it.
-    """
     if not counts or not counts.get("opened"):
         return DETAIL_SUMMARY
     opened = counts.get("opened", 0)
@@ -72,12 +40,9 @@ NOTHING_TO_DO = (
     "Every game on this console already has the newest title update Sony "
     "published for it, so there is nothing to do here.")
 
-#: The one scan button, and the tick box that decides which check it runs.
-#: The button always says which of the two it would do; see _scan_label.
 FULL_SCAN_LABEL = "Check everything"
 FULL_SCAN_OPTION = "Include every game"
 
-#: Said on arrival, in place of scanning unasked.
 READY_TO_SCAN = (
     "Press the button below. This reads every game on the console and then "
     "asks Sony about each one.\n\n"
@@ -90,8 +55,6 @@ WHAT_THIS_IS = (
     "console against Sony's own list and offers the ones that are behind. "
     "Tick the ones you want and press the button underneath.")
 
-#: Why this finishes sooner than doing the same job on the console. It is
-#: shown at the top, where it is read before anything has been pressed.
 ONLY_THE_NEWEST = (
     "Only the newest title update for each game is fetched. The console "
     "works through every update Sony ever published for a game, one after "
@@ -99,17 +62,6 @@ ONLY_THE_NEWEST = (
 
 
 class InstallWizard(QDialog):
-    """What is about to happen, one step at a time, before anything happens.
-
-    Two things go wrong at this point and both are avoidable. The console has
-    to be sat on its own menu rather than inside a game, and somebody who has
-    pressed the button expects it to be over in seconds when it is minutes of
-    downloading. Saying both once, in front of the thing they are about to
-    start, costs a press and saves a failed run.
-
-    It asks and returns. Nothing here touches a console or a network.
-    """
-
     XMB_STEP = (
         "Go to the console first and leave it on the main menu, out of any "
         "game. An update cannot be installed while the game it belongs to is "
@@ -207,13 +159,10 @@ class InstallWizard(QDialog):
 
 @register
 class GameUpdatesScreen(Screen):
-    """Check installed games against Sony's published title updates."""
-
     key = "updates"
     title = "Game updates"
     blurb = "Checks each game on the console for a newer version from Sony."
     tile = "GU"
-    # After the two patch cards and well before About.
     order = 30
 
     def __init__(self, services, parent=None):
@@ -223,34 +172,15 @@ class GameUpdatesScreen(Screen):
         self._task = None
         self._working = False
         self._panel_token = ""
-        # A title key the user was sent here for, held until the scan produces
-        # rows to apply it to. See preselect().
         self._wanted = ""
-        # Disc images whose names carry no title ID. The slow pass is offered
-        # for these and only these. See _on_scanned.
         self._unidentified = []
-        #: Title IDs the last remembered scan found behind.
         self._behind = []
-        # Whether the user asked for the full check. Kept apart from the tick
-        # box because the box is ticked and locked whenever there is nothing
-        # behind, and that is the screen's doing rather than a choice worth
-        # remembering. See _refresh_scan_button.
         self._full_choice = False
-        # What has already failed verification, and how, for the length of
-        # this screen. It is what lets a second identical failure stop telling
-        # the user to try again. See updates.verify_download.
         self._verify_history = {}
-        # Seams, so a test does not sit through a real install timeout. The
-        # defaults are what runs against a console: None means each package
-        # is allowed a wait worked out from its own size.
         self.install_poll_seconds = updates.INSTALL_POLL_SECONDS
         self.install_timeout_seconds = None
-        #: One line per package in the run, for the list under the table.
-        #: [key, what it is called, what it is doing].
         self._queue_rows = []
-        #: What the last image pass counted, for the header over the summary.
         self._image_counts = None
-        #: Where the last scan spent its time, measured. See updates.ScanMeter.
         self._timing = ""
         self._build()
         if self.theme is not None:
@@ -258,8 +188,6 @@ class GameUpdatesScreen(Screen):
                 self.theme.changed.connect(self._repaint)
             except (AttributeError, RuntimeError):
                 pass
-
-    # -- construction
 
     def _build(self):
         layout = QVBoxLayout(self)
@@ -277,15 +205,10 @@ class GameUpdatesScreen(Screen):
         blurb.setWordWrap(True)
         layout.addWidget(blurb)
 
-        # Above the table and above every button, because it is the reason
-        # somebody would do this here rather than on the console.
         self._why_quicker = QLabel(ONLY_THE_NEWEST)
         self._why_quicker.setWordWrap(True)
         layout.addWidget(self._why_quicker)
 
-        # Said once, loudly, above the table. It is the whole answer whenever
-        # the table is empty, and an empty grid under a grey sentence reads as
-        # the program having failed rather than as an answer.
         self._panel = QFrame()
         self._panel.setObjectName("statepanel")
         panel = QVBoxLayout(self._panel)
@@ -324,14 +247,9 @@ class GameUpdatesScreen(Screen):
         self._table.itemChanged.connect(self._on_tick)
         layout.addWidget(self._table, 1)
 
-        # Behind an arrow and closed to start with. It runs to a paragraph a
-        # game on a full console and pushed everything else off the screen.
         self._detail = widgets.Disclosure(DETAIL_SUMMARY)
         layout.addWidget(self._detail)
 
-        # One line per package, saying which stage it is in. It stays on
-        # screen when the run ends, so a package that did not install is
-        # still there to be read.
         self._queue = QLabel("")
         self._queue.setWordWrap(True)
         self._queue.setTextInteractionFlags(Qt.TextSelectableByMouse)
@@ -339,13 +257,9 @@ class GameUpdatesScreen(Screen):
         layout.addWidget(self._queue)
 
         self._stage = QLabel("")
-        # Room for four lines. It was cut off at three, mid-sentence.
         widgets.fit_progress_label(self._stage)
         layout.addWidget(self._stage)
 
-        # The shell paints every progress bar as a hairline with nowhere to put
-        # text on it, so the byte count goes in a label of its own. The same
-        # thing was solved the same way on the patcher and diagnostics screens.
         self._count = QLabel("")
         self._count.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self._count.hide()
@@ -367,9 +281,6 @@ class GameUpdatesScreen(Screen):
         self._back.clicked.connect(self._on_back)
         buttons.addWidget(self._back)
         buttons.addStretch(1)
-        # One button, with a tick box that decides which check it runs. Two
-        # buttons sat here before and both of them started a scan, so which
-        # one to press had to be read off a pair of long labels.
         self._full_box = QCheckBox(FULL_SCAN_OPTION)
         self._full_box.toggled.connect(self._on_full_toggled)
         buttons.addWidget(self._full_box)
@@ -378,18 +289,12 @@ class GameUpdatesScreen(Screen):
         widgets.set_role(self._rescan, widgets.PRIMARY)
         buttons.addWidget(self._rescan)
         self._refresh_scan_button()
-        # Only ever shown when there is something it would do, and it says how
-        # many images it would open. It is the slow path and it is the user's
-        # choice; see ps3tools.updates.image_identifier.
         self._go = QPushButton("Download and install the ticked updates")
         self._go.setEnabled(False)
         self._go.clicked.connect(self._on_go)
         buttons.addWidget(self._go)
         self._paint_go()
         layout.addLayout(buttons)
-
-    # -- the seams. Every test replaces all five; none of them is reached by
-    # -- the suite, which is what keeps a live console and Sony off the wire.
 
     def _lister(self, host):
         return transport.FtpLister(host)
@@ -401,12 +306,6 @@ class GameUpdatesScreen(Screen):
         return ConsoleActions(host)
 
     def _storage(self, host):
-        """Free space per device, read off the console's own status page.
-
-        The read-only diagnostic client, and the root page is on its allowlist.
-        parse_storage is the storage collector's parser, reused rather than
-        copied so there is one answer to how much room there is.
-        """
         probe = transport.HttpProbe(host)
         response = probe.get("/")
         if not getattr(response, "ok", False):
@@ -414,44 +313,12 @@ class GameUpdatesScreen(Screen):
         return parsers.parse_storage(parsers.html_to_text(response.body))
 
     def _fetcher(self):
-        """The manifest fetcher, looked up when it is wanted rather than bound
-        at class definition time.
-
-        That is deliberate. Bound as a class attribute, this would keep a
-        reference to the real urllib fetcher that no amount of patching
-        ps3tools.updates could reach, and the guard test in test_updates.py --
-        the one that replaces every real client with something that raises and
-        proves this screen never reaches one -- would quietly stop proving it.
-        """
         return updates.urllib_fetcher
 
     def _stream(self):
-        """The package stream. Looked up late, for the reason above."""
         return updates.urllib_stream
 
-    # -- arriving from somewhere else
-
     def preselect(self, subject):
-        """Tick this game's rows once the scan has found them.
-
-        The patcher sends people here when their copy of a game is a title
-        update the patch was never proved against, so whoever arrives this way
-        is not browsing: they have been told their version is wrong and handed
-        a button. Ticking the row they came for saves them picking their own
-        game out of a list of everything on the console.
-
-        It is remembered rather than applied, because the shell calls this
-        before navigating and this screen scans on entry: there are no rows yet
-        when it arrives. Nothing is started and nothing is changed -- the
-        person who arrives still presses the button themselves.
-
-        A subject this does not recognise is ignored without a word. The shell
-        wraps this call, and a screen that threw here would cost the user the
-        navigation as well as the selection.
-        """
-        # Typed loosely on purpose: the caller is the shell, handing over
-        # whatever a screen gave it, and this must not be the thing that costs
-        # somebody the navigation.
         key = subject.strip().lower() if isinstance(subject, str) else ""
         if key not in titles.TITLES:
             return None
@@ -461,12 +328,8 @@ class GameUpdatesScreen(Screen):
         return key
 
     def _apply_preselect(self):
-        """Tick the rows belonging to the remembered title, once only."""
         key, self._wanted = self._wanted, ""
         config = titles.TITLES.get(key) or {}
-        # Every published title ID of that game, which is the table's business
-        # and not this screen's. The console reports an ID; the user knows a
-        # game; this is the only thing that joins them.
         wanted = {str(item).upper() for item in config.get("title_ids", ())}
         wanted.update(str(item).upper() for item in (config.get("skus") or {}))
         if not wanted:
@@ -497,23 +360,12 @@ class GameUpdatesScreen(Screen):
                 f"Install this update, then go back to the patch and try "
                 f"again.\n\n{self._detail.text()}".strip())
         else:
-            # Worth saying plainly: they were sent here for an update that
-            # this console cannot be offered, and being left looking at a
-            # list with nothing ticked would read as the button being broken.
             self._detail.setText(
                 f"There is no newer title update for {name} on this console "
                 f"to install, so the patch cannot be brought into line that "
                 f"way.\n\n{self._detail.text()}".strip())
 
-    # -- lifecycle
-
     def on_enter(self):
-        """Wait to be asked.
-
-        It used to scan the moment the screen opened. On a console with a
-        shelf of games that is minutes of reading before anybody has said they
-        want it, with a window that looks stuck while it happens.
-        """
         if self._rows or self._working:
             return
         if self._offer_remembered():
@@ -521,13 +373,6 @@ class GameUpdatesScreen(Screen):
         self._show_panel("info", "Ready when you are", READY_TO_SCAN)
 
     def _offer_remembered(self):
-        """Show what the last check found, and offer the short way round.
-
-        The table is filled from memory so the screen has something in it, and
-        every row is marked as remembered and cannot be ticked: nothing that
-        was true a week ago may be acted on today. Either check asks Sony
-        fresh; the short one just looks at fewer games.
-        """
         host = self.connection.host if self.connection else ""
         entry = updates.remembered_scan(self._settings(), host)
         if entry is None:
@@ -535,10 +380,6 @@ class GameUpdatesScreen(Screen):
         rows = updates.remembered_rows(entry)
         if not rows:
             return False
-        # Kept, not just drawn: the next scan merges into these rather than
-        # starting from nothing, which is what stops a title vanishing because
-        # one scan did not look where it came from. Every one is blocked, so
-        # none of them can be acted on while it is only a memory.
         self._rows = rows
         self._fill_table()
         self._behind = updates.titles_behind(entry)
@@ -560,19 +401,15 @@ class GameUpdatesScreen(Screen):
         return True
 
     def _on_scan(self):
-        """The one scan button. The tick box beside it says which check."""
         if self._full_box.isChecked():
             return self.start_scan()
         return self.start_scan(only=list(self._behind))
 
     def _on_full_toggled(self, _checked):
-        # The user's own answer, which is why _refresh_scan_button blocks this
-        # signal when it ticks the box on their behalf.
         self._full_choice = self._full_box.isChecked()
         self._rescan.setText(self._scan_label())
 
     def _scan_label(self):
-        """What the button would do if it were pressed now."""
         if self._full_box.isChecked() or not self._behind:
             return FULL_SCAN_LABEL
         count = len(self._behind)
@@ -580,13 +417,6 @@ class GameUpdatesScreen(Screen):
                 f"{'was' if count == 1 else 'were'} behind")
 
     def _refresh_scan_button(self):
-        """Put the button and its tick box in step with what is known.
-
-        With nothing remembered as behind there is no shorter check to run.
-        The box is ticked and disabled in that state, because a box that can
-        be cleared and still runs the same check says something untrue about
-        the button next to it.
-        """
         short = bool(self._behind)
         self._full_box.blockSignals(True)
         self._full_box.setChecked(self._full_choice if short else True)
@@ -595,7 +425,6 @@ class GameUpdatesScreen(Screen):
         self._rescan.setText(self._scan_label())
 
     def _settings(self):
-        """The shell's settings dictionary, or nothing if there is not one."""
         return getattr(self.services, "settings", None)
 
     def on_leave(self):
@@ -611,24 +440,7 @@ class GameUpdatesScreen(Screen):
                 "Wait for this to finish: stopping now can leave a broken "
                 "file in the console's packages folder.")
 
-    # -- the scan
-
     def start_scan(self, read_images=True, only=None):
-        """Look at the console and ask Sony about what is on it.
-
-        Disc images whose names carry no title ID are opened and read as part
-        of this. It used to be a second button, because reading them one after
-        another took minutes; several connections at a time made it quick
-        enough that a separate pass was only ever going to be a way of showing
-        somebody an incomplete list first. See
-        ps3tools.updates.parallel_image_identifier.
-
-        `only` is a list of title IDs to look at and nothing else. It is the
-        short way round after a first full check: the console is not walked and
-        no disc image is opened, so it comes back in seconds rather than
-        minutes. Everything else about the run is the same, including asking
-        Sony fresh -- nothing remembered is ever acted on.
-        """
         if self._working:
             return None
         host = self.connection.host if self.connection else ""
@@ -670,9 +482,6 @@ class GameUpdatesScreen(Screen):
                 return rows, [], folder, [], {"looked_at": wanted}
             devices = _device_names(read_storage, host)
             with open_lister(host) as lister:
-                # An image already identified is not opened again. The title
-                # ID is inside the file and cannot change, and opening one is
-                # most of what makes a full scan take minutes.
                 meter = updates.ScanMeter()
                 identifier = (updates.cached_image_identifier(
                     updates.parallel_image_identifier(
@@ -692,15 +501,7 @@ class GameUpdatesScreen(Screen):
             rows = updates.check_titles(
                 installed, fetcher=fetcher, progress=control.progress,
                 cancelled=lambda: control.cancelled)
-            # The image pass counts as looked-in only when it left nothing
-            # unidentified behind. A pass that was skipped, or that lost a
-            # worker, has not looked and may not remove anything.
             looked = [updates.FROM_GAME_FOLDER]
-            # Only a pass that read every image AND got a title ID out of each
-            # one may remove a game found in an image before. An image that
-            # was read and yielded nothing is not evidence the game is gone,
-            # and an earlier positive identification is better evidence than a
-            # later blank.
             if read_images and not unnamed and verdict.get(
                     "images_conclusive"):
                 looked.append(updates.FROM_DISC_IMAGE)
@@ -718,8 +519,6 @@ class GameUpdatesScreen(Screen):
 
     def _on_scanned(self, result):
         rows, notes, folder, unnamed, where = result
-        # Merged, never replaced. A scan that did not look at disc images must
-        # not take the image-only games off the table.
         self._rows = updates.merge_scan(
             self._rows, list(rows),
             looked_in=where.get("looked_in", ()),
@@ -735,8 +534,6 @@ class GameUpdatesScreen(Screen):
                                                and row.package is not None)]
         self._rescan.setEnabled(True)
         self._refresh_scan_button()
-        # The action moves from "find out" to "do it" once there is a list.
-        # One coloured button at a time, whichever moment it is.
         widgets.set_role(self._rescan, widgets.NEUTRAL)
         widgets.set_role(self._go, widgets.PRIMARY)
         self._fill_table()
@@ -747,8 +544,6 @@ class GameUpdatesScreen(Screen):
         if folder is not None and folder.unknown:
             lines.append(folder.reason)
         elif folder is not None and folder.names:
-            # Said plainly, and no longer as a warning: installs name one file,
-            # so what else is in there is not going anywhere.
             lines.append(
                 "The console's packages folder already holds "
                 f"{_and_list(folder.names)}. Nothing here installs those; "
@@ -784,7 +579,6 @@ class GameUpdatesScreen(Screen):
             item.setToolTip(0, row.detail)
             item.setToolTip(5, row.detail)
             if row.updatable and (row.out_of_date or row.installed is None):
-                # Nothing is ticked when the list appears. See the docstring.
                 item.setCheckState(0, Qt.Unchecked)
             else:
                 item.setFlags(item.flags() & ~Qt.ItemIsUserCheckable)
@@ -798,9 +592,6 @@ class GameUpdatesScreen(Screen):
     def _paint_row(self, item, row):
         token = "text"
         if row.out_of_date or (row.nothing_installed and row.updatable):
-            # A game with nothing installed is the most actionable row here and
-            # is coloured like one, rather than dimmed alongside the rows whose
-            # version could not be read.
             token = "warn"
         elif row.blocked == updates.MANIFEST_FAILED:
             token = "error"
@@ -827,12 +618,10 @@ class GameUpdatesScreen(Screen):
         return None
 
     def _items(self):
-        """Every row in the table, in the order they are shown."""
         return [self._table.topLevelItem(index)
                 for index in range(self._table.topLevelItemCount())]
 
     def selected_rows(self):
-        """The ticked rows, in the order they are shown."""
         out = []
         for item in self._items():
             if item.checkState(0) == Qt.Checked:
@@ -842,13 +631,6 @@ class GameUpdatesScreen(Screen):
         return out
 
     def _on_all_toggled(self, checked):
-        """Tick or untick every row that carries a tick box.
-
-        A row that is up to date, or blocked for any other reason, has the
-        checkable flag cleared in _fill_table and is passed over here. Giving
-        one a tick would offer to download something this screen has already
-        said it cannot fetch.
-        """
         state = Qt.Checked if checked else Qt.Unchecked
         self._table.blockSignals(True)
         for item in self._items():
@@ -858,12 +640,6 @@ class GameUpdatesScreen(Screen):
         self._update_go()
 
     def _sync_all_box(self):
-        """Keep the bulk tick in step with the rows under it.
-
-        Ticking the last row by hand leaves every updatable row ticked, and a
-        bulk box still sitting empty at that point reads as a control that has
-        stopped working.
-        """
         tickable = [item for item in self._items()
                     if item.flags() & Qt.ItemIsUserCheckable]
         every = bool(tickable) and all(
@@ -877,8 +653,6 @@ class GameUpdatesScreen(Screen):
         self._sync_all_box()
         self._go.setEnabled(bool(self.selected_rows()) and not self._working)
 
-    # -- doing it
-
     def _on_go(self):
         chosen = self.selected_rows()
         if not chosen or self._working:
@@ -888,16 +662,6 @@ class GameUpdatesScreen(Screen):
         return self.start_run(chosen)
 
     def confirm(self, chosen):
-        """Walk through what is about to happen, then say whether to do it.
-
-        A modal over the window rather than a line of text on it. Everything
-        after this point takes minutes and writes to somebody's console, and
-        the one thing that makes it go wrong is the console being inside a
-        game rather than sat on its own menu. That is worth stopping for.
-
-        Overridden wholesale in tests, which is why the work is in a dialog of
-        its own rather than inline here.
-        """
         dialog = InstallWizard(chosen, self.theme, self)
         try:
             self._blur(True)
@@ -907,12 +671,6 @@ class GameUpdatesScreen(Screen):
             dialog.deleteLater()
 
     def _blur(self, on):
-        """Soften the screen behind the wizard.
-
-        Wrapped because a graphics effect is the sort of thing a remote
-        desktop or a software renderer refuses, and a blur that will not apply
-        is no reason to withhold the dialog.
-        """
         try:
             if on:
                 effect = QGraphicsBlurEffect(self)
@@ -953,18 +711,10 @@ class GameUpdatesScreen(Screen):
             done = []
             skipped = []
             with open_lister(host) as lister:
-                # Asked fresh, per title, right before its download starts.
-                # See updates.deliver: a retry after a part-finished run must
-                # not fetch what already went in.
                 def installed_reader(title_id):
                     return updates.read_installed_version(
                         getattr(lister, "download_bytes", None), title_id)
 
-                # The write connection is opened when each upload is ready
-                # to start rather than held open across the download in front
-                # of it. webMANftpd lets go of an idle one, and the first
-                # upload command then met a socket that was already dead and
-                # sat waiting on it.
                 import tempfile
                 with tempfile.TemporaryDirectory(prefix="ps3-update-") as temp:
                     for row in chosen:
@@ -981,26 +731,10 @@ class GameUpdatesScreen(Screen):
                             skipped.append(delivered)
                             continue
                         done.append(delivered)
-                        # Each upload eats into what is left, and the console
-                        # is not asked again between them.
                         if free is not None:
                             free = max(0, free - delivered.bytes_sent)
             if not done:
                 return done, [], skipped
-            # One call per file, and each one is confirmed on the console
-            # before the next is fired. Seven sent back to back landed three:
-            # webMAN ignores an install while it is still busy with the last.
-            #
-            # NEVER build this list by listing /dev_hdd0/packages: the folder
-            # may hold packages the user put there themselves and those are
-            # not ours to run. The only thing installed is what this upload
-            # just wrote, by exact name, and the same name is what gets
-            # deleted afterwards.
-            #
-            # One connection for the whole install stage: the poll that waits
-            # for the console to delete each package runs down it every
-            # second, and the version read that confirms the install goes the
-            # same way.
             with open_lister(host) as confirm_lister:
                 results = updates.install_queue(
                     open_actions(host),
@@ -1045,8 +779,6 @@ class GameUpdatesScreen(Screen):
         landed = [item for item in results if item.confirmed]
         missed = [item for item in results if not item.confirmed]
         if missed:
-            # An update the version read could not settle is not an update
-            # that failed, and the heading says which of the two happened.
             failed = [item for item in missed
                       if item.state == updates.STATE_FAILED]
             self._show_panel(
@@ -1069,16 +801,12 @@ class GameUpdatesScreen(Screen):
                 "ok",
                 f"{count} updates installed" if count > 1 else "Installed",
                 body)
-        # The table still says what was true before any of this. Read it
-        # again so the versions on screen are the ones on the console.
         self.start_scan()
 
     def _on_failed(self, message):
         self._rescan.setEnabled(True)
         self._refresh_scan_button()
         self._show_panel("error", "This did not finish", message)
-
-    # -- progress
 
     def _on_progress(self, payload):
         if not isinstance(payload, tuple) or not payload:
@@ -1092,8 +820,6 @@ class GameUpdatesScreen(Screen):
             return
         if kind == "image" and len(payload) >= 4:
             _kind, done, total, name = payload[:4]
-            # Which one and how far through, the same as the transfer screen.
-            # It read thirteen images with nothing on screen and looked hung.
             self._stage.setText(f"Reading {name} ({done + 1} of {total})")
             if total:
                 self._bar.setRange(0, 100)
@@ -1108,9 +834,6 @@ class GameUpdatesScreen(Screen):
                 self._show_count("")
                 self._bar.setRange(0, 0)
             elif kind == "waiting":
-                # Seconds and the name of the stage. The console reports
-                # nothing else until it deletes the package, so a bar here
-                # would be moving on a guess.
                 self._stage.setText(
                     f"Installing {filename}. {int(first)} seconds so far, "
                     f"of {int(second)} allowed")
@@ -1137,16 +860,12 @@ class GameUpdatesScreen(Screen):
                 self._bar.setRange(0, 100)
                 self._bar.setValue(int(index * 100 / total))
 
-    # -- the per-package list
-
     def _start_queue(self, rows):
-        """Begin the list: every package named, none of them started."""
         self._queue_rows = [[key, name, "waiting to start"]
                             for key, name in rows]
         self._paint_queue()
 
     def _queue_stage(self, key, text):
-        """Put one package at a stage. An unlisted one is added as it is."""
         if not text:
             return
         for row in self._queue_rows:
@@ -1158,22 +877,11 @@ class GameUpdatesScreen(Screen):
         self._paint_queue()
 
     def _queue_results(self, results):
-        """The state each package ended in, left on screen to be read.
-
-        A package that did not install stays in the list saying so. It is the
-        line somebody needs after the run, and a list that quietly dropped it
-        would leave them thinking everything went in.
-        """
         for item in results:
             self._queue_stage(item.title_id or item.filename,
                               item.state or updates.STATE_UNCONFIRMED)
 
     def _paint_queue(self):
-        """The list, with where each package ended up in its own colour.
-
-        Rich text rather than a stylesheet: the colour is per line, and the
-        row it belongs to is the one that changed.
-        """
         lines = []
         for _key, name, state in self._queue_rows:
             said = html.escape(str(state))
@@ -1183,8 +891,6 @@ class GameUpdatesScreen(Screen):
             lines.append(f"{html.escape(str(name))}: {said}")
         self._queue.setText("<br>".join(lines))
         self._queue.setVisible(bool(self._queue_rows))
-
-    # -- panel, colours and chrome
 
     def _show_panel(self, token, heading, body):
         self._panel_token = token
@@ -1236,10 +942,6 @@ class GameUpdatesScreen(Screen):
             self._count.setStyleSheet(f"color: {dim};")
 
     def _paint_go(self):
-        """The one control here that spends anything or changes anything.
-
-        Flat and dim while it does nothing, unmistakable once it does.
-        """
         accent = self._colour_name("accent")
         on_accent = self._colour_name("accent_text")
         border = self._colour_name("border")
@@ -1284,12 +986,6 @@ class GameUpdatesScreen(Screen):
 
 
 def _device_names(read_storage, host):
-    """The mounted devices, so games on a USB drive are looked at too.
-
-    The console's own status page, through the same read-only seam the free
-    space check uses. A console that will not answer it costs the USB drives
-    and nothing else: dev_hdd0 is on every console and is the one that matters.
-    """
     try:
         entries = read_storage(host) or []
     except Exception:                                       # noqa: BLE001
@@ -1300,7 +996,6 @@ def _device_names(read_storage, host):
 
 
 def _install_report(landed, missed):
-    """Which ones went in and which did not, naming both."""
     lines = []
     if landed:
         lines.append(f"Installed: {_and_list([i.filename for i in landed])}.")
@@ -1318,7 +1013,6 @@ def _install_report(landed, missed):
 
 
 def _and_list(names):
-    """"a", "a and b", "a, b and c". Used in sentences shown to the user."""
     names = [str(name) for name in names if name]
     if not names:
         return "nothing"

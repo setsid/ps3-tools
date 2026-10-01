@@ -1,38 +1,9 @@
-"""The report format keysmith prints, and the parser for it.
-
-This was the wrapper around scetool.exe. The binary is gone: keysmith does the
-decrypting and the re-signing now, in Python, with its keyset inside the
-package rather than beside the working directory.
-
-What is left is the part that was never about the process. keysmith's report is
-byte for byte the report scetool printed, checked field by field against the
-real binaries, so this parser reads either one and the fields the flow works
-with cannot drift apart from what is printed.
-
-The exception keeps its name because the flow catches it in a dozen places and
-the name still says which layer failed. It no longer means a program refused;
-it means a file could not be read or rebuilt.
-"""
-
 import re
 from collections import namedtuple
 
 class ScetoolError(Exception):
-    """A file could not be read or rebuilt. The message says which and why."""
+    pass
 
-
-# --- reading a header ------------------------------------------------------
-#
-# Fields are found by their own label anchored to the start of a line and by
-# nothing else. Which block a field sits in, and how many blocks come before
-# it, varies between scetool builds and between files: on a retail file the
-# NPDRM values sit inside the third "Control Info" block, and an earlier
-# version of this looked for an "NPDRM Info" heading that does not exist, so
-# every one of those fields was silently dropped.
-#
-# The application version is the exception. Its label is the bare word
-# "Version", which also appears in the SCE header and in the ELF header, so it
-# is the only field that has to know which block it is in.
 
 APP_SECTIONS = ("application info", "app info", "program identification")
 
@@ -53,14 +24,9 @@ HEADER_FIELDS = {
                          "real fname hash")),
 }
 
-# Without these five there is nothing to re-sign with, so a file missing any of
-# them is not one of the binaries this tool knows and the run stops.
 REQUIRED_FIELDS = ("key_revision", "self_type", "app_type", "licence_type",
                    "content_id")
 
-# Some builds print a name, some print only the number, and a retail file
-# prints "NPDRM Application" where the documentation says "NPDRM". Each of
-# these is resolved by name, by distinctive word, and by value.
 SELF_TYPES = {"npdrm": "NPDRM", "app": "APP", "application": "APP",
               "lv0": "LV0", "lv1": "LV1", "lv2": "LV2", "iso": "ISO",
               "ldr": "LDR"}
@@ -70,14 +36,9 @@ APP_TYPES = {"sprx": "SPRX", "exec": "EXEC", "executable": "EXEC",
              "usprx": "USPRX", "update sprx": "USPRX",
              "uexec": "UEXEC", "update exec": "UEXEC",
              "update executable": "UEXEC"}
-# Read off real retail files: BO2's EBOOT.BIN is 0x21 and both its selfs are
-# 0x20, and MW3's default_mp.self is 0x20. -c USPRX is what produces 0x20
-# despite the name, and a file signed as UEXEC is valid and will not load.
 APP_TYPE_NUMBERS = {0x01: "SPRX", 0x02: "EXEC", 0x20: "USPRX", 0x21: "UEXEC"}
 LICENCE_TYPES = {"free": "FREE", "local": "LOCAL", "network": "NETWORK"}
 LICENCE_TYPE_NUMBERS = {1: "NETWORK", 2: "LOCAL", 3: "FREE"}
-# scetool prints these as names rather than as values on a retail file. The
-# pair is what its own sign command wants back for -3 and -4.
 AUTH_ID_NAMES = {"retail game/update": "1010000001000003"}
 VENDOR_ID_NAMES = {"normal": "01000002"}
 
@@ -109,7 +70,6 @@ def _number(text):
 
 
 def _hex_value(text, digits):
-    """A fixed width hex field, however widely the build has printed it."""
     match = re.search(r"0x([0-9A-Fa-f]+)", text)
     if not match:
         match = re.search(r"\b([0-9A-Fa-f]{%d})\b" % digits, text)
@@ -154,9 +114,6 @@ def _content_id(text):
 
 
 NORMALISERS = {
-    # Four digits rather than two so it reads back as the 0019 the Modern
-    # Warfare 3 readme passes to -2. scetool takes either: they are the same
-    # number, and the Black Ops II readme writes the same field as 1C.
     "key_revision": lambda v: _hex_value(v, 4),
     "auth_id": lambda v: _id_value(v, 16, AUTH_ID_NAMES),
     "vendor_id": lambda v: _id_value(v, 8, VENDOR_ID_NAMES),
@@ -173,23 +130,10 @@ NORMALISERS = {
 
 
 def parse_header(text):
-    """The signing parameters out of scetool -i output."""
     return read_header(text)[0]
 
 
 def read_header(text):
-    """(what was understood, {field: the text that was not understood}).
-
-    Two different answers about one field, and they were being told as one. A
-    field whose label never appears is not in the file as far as this program
-    can see. A field that was printed, with a value that means nothing here,
-    is a file this program has not been taught about.
-
-    Saying the first when it is the second sends somebody to look for a header
-    block that was there all along. It did: a US copy of Black Ops II was
-    reported as having no App type in its header while scetool -i on the same
-    file printed a complete Application Info block.
-    """
     found = {}
     section = ""
     for line in (text or "").splitlines():
@@ -222,17 +166,6 @@ def read_header(text):
 
 
 def reached_app_info(text):
-    """Whether scetool's output got as far as the block the fields sit in.
-
-    A complete -i on a signed binary prints an Application Info block, and the
-    fields this program needs are in it and below it. An output that stops
-    before it never mentioned them, so they are missing from the text rather
-    than from the file.
-
-    Measured: a scan reported "has no App type in its header" for a file whose
-    header was complete. What came back was seven lines ending at the key
-    revision, and scetool had exited without complaint.
-    """
     for line in (text or "").splitlines():
         line = line.strip()
         if not line.startswith("[*]"):
@@ -244,22 +177,9 @@ def reached_app_info(text):
 
 
 def title_id_from(content_id):
-    """UP0002-BLUS31011_00-CODBLOPS2PATCH09 is noise; BLUS31011 is the part
-    anybody actually checks."""
     match = re.search(r"-([A-Za-z]{4}\d{5})_", content_id or "")
     return match.group(1) if match else ""
 
-
-# --- signing ---------------------------------------------------------------
-#
-# The two fixes re-sign with different argument shapes, and the difference is
-# not derivable from anything: each was arrived at by testing against real
-# files of that title. So it is written down per title rather than guessed.
-#
-#   compressed / skip_sections   -1 and -s
-#   use_template                 -t, which carries the Auth-ID, Vendor-ID and
-#                                control info across from the original file
-#   carry_ids                    pass -3 and -4 explicitly instead
 
 SigningProfile = namedtuple(
     "SigningProfile", "compressed skip_sections use_template carry_ids")

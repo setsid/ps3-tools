@@ -1,29 +1,3 @@
-"""The transfer games card: disc images from this computer onto the console.
-
-The screen exists because the copy built into webMAN is unusable rather than
-broken. On a real console it ran for two hours with nothing on screen, put a
-PS3 image into the PS2 folder because it believed the filename, and dropped a
-file whose name had an ampersand in it without a word. The only way to follow
-any of it was to open a shell and poll FTP.
-
-So this screen is mostly made of things being said out loud. The queue is
-shown before anything starts, with what each image actually is, where it is
-going and the name it will have when it gets there. The time it will take is
-an estimate on the screen before the button is pressed, not a discovery made
-four hours in. Progress is bytes, a rate and a time remaining, per file and
-overall. And when it finishes, the console is asked again what is in the
-folder, because a 226 from an FTP server is not evidence that a file arrived.
-
-It is also honest about what it cannot do. A PS3 takes files at about four
-megabytes a second and nothing on this side changes that. The screen says so,
-in a panel that cannot be scrolled past, and the tips beside it are worded as
-the modest gains they are.
-
-Nothing here opens a socket of its own. Every client comes from a seam below
-that the tests replace, and there is a test that replaces them with something
-that raises on construction and then runs the whole flow.
-"""
-
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFileDialog,
                                QFrame, QHBoxLayout, QLabel, QMessageBox,
@@ -80,8 +54,6 @@ NOT_RECOGNISED = (
 
 @register
 class TransferGamesScreen(Screen):
-    """Queue disc images, send them, and say what happened."""
-
     key = "transfer"
     title = "Transfer games"
     blurb = "Copies game disc images from this computer to the console."
@@ -93,21 +65,12 @@ class TransferGamesScreen(Screen):
         self._items = []
         self._console_files = []
         self._listings = {}
-        #: Title IDs with a folder under /dev_hdd0/game. A game installed
-        #: there is not a file in any of the folders this screen copies into,
-        #: so nothing in _listings can answer whether it is already here.
         self._installed = []
         self._task = None
         self._control = None
         self._working = False
         self._panel_token = ""
-        # A panel holding the result of a run stays up until the user does
-        # something else. A background scan finishing afterwards must not wipe
-        # the only record of what happened off the screen.
         self._sticky_panel = False
-        # Set when the console could not be read again on the way to the
-        # confirmation box, so that the box can say so instead of the user
-        # being asked to commit to hours without knowing the check was missed.
         self._check_note = ""
         self._devices = []
         self._build()
@@ -116,8 +79,6 @@ class TransferGamesScreen(Screen):
                 self.theme.changed.connect(self._repaint)
             except (AttributeError, RuntimeError):
                 pass
-
-    # -- construction
 
     def _build(self):
         layout = QVBoxLayout(self)
@@ -135,10 +96,6 @@ class TransferGamesScreen(Screen):
         blurb.setWordWrap(True)
         layout.addWidget(blurb)
 
-        # The honest paragraph about speed, at the top where it cannot be
-        # scrolled past, with the tips under it. Somebody about to start a
-        # thirteen hour job is entitled to know that before they start it and
-        # not after.
         self._notice = QFrame()
         self._notice.setObjectName("speednotice")
         notice = QVBoxLayout(self._notice)
@@ -206,16 +163,6 @@ class TransferGamesScreen(Screen):
         self._console_table.setMaximumHeight(150)
         layout.addWidget(self._console_table)
 
-        # Above the queue rather than in it. The same warning was already in
-        # the last column of every row that carried it, and that column is off
-        # the right-hand edge of the window at the width this screen opens at:
-        # eight of fourteen rows said it on a real console and none of them
-        # could be seen without scrolling sideways.
-        #
-        # Behind an arrow and closed, the way the Game updates summary is.
-        # Nine games named at full length with a paragraph under them left two
-        # of twelve file rows on the screen, and the file list is the thing
-        # being acted on.
         self._installed_panel = widgets.Disclosure("")
         layout.addWidget(self._installed_panel)
 
@@ -227,10 +174,6 @@ class TransferGamesScreen(Screen):
         self._table.setSelectionMode(QAbstractItemView.NoSelection)
         self._table.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self._table.itemChanged.connect(self._on_ticked)
-        # The redraw a tick causes is queued rather than done inside the
-        # signal. Owned by the screen so it dies with it: a bare singleShot
-        # firing into a deleted widget is a crash on shutdown, and the whole
-        # reason this timer exists is a crash of exactly that kind.
         self._redraw = QTimer(self)
         self._redraw.setSingleShot(True)
         self._redraw.timeout.connect(self._fill_table)
@@ -246,7 +189,6 @@ class TransferGamesScreen(Screen):
         layout.addWidget(self._estimate)
 
         self._stage = QLabel("")
-        # Room for four lines. It was cut off at three, mid-sentence.
         widgets.fit_progress_label(self._stage)
         layout.addWidget(self._stage)
 
@@ -303,26 +245,13 @@ class TransferGamesScreen(Screen):
         layout.addLayout(buttons)
         self._paint_notice()
 
-    # -- the seams. Every test replaces both; the suite reaches neither.
-
     def _writer(self, host):
         return FtpWriter(host)
 
     def _lister(self, host):
-        """The read-only diagnostic client, for looking at what is there.
-
-        Listing the console's game folders changes nothing, so it goes through
-        the client that cannot change anything rather than through the writer.
-        """
         return transport.FtpLister(host)
 
     def _storage(self, host):
-        """Free space per device, from the console's own status page.
-
-        The read-only diagnostic client and the storage collector's own
-        parser, so this card gives the same answer to "how much room is there"
-        as the two cards that already ask.
-        """
         probe = transport.HttpProbe(host)
         response = probe.get("/")
         if not getattr(response, "ok", False):
@@ -330,12 +259,9 @@ class TransferGamesScreen(Screen):
         return parsers.parse_storage(parsers.html_to_text(response.body))
 
     def choose_files(self):
-        """The file picker. Overridden in tests, which never open a dialog."""
         paths, _filter = QFileDialog.getOpenFileNames(
             self, "Choose disc images", "", FILE_FILTER)
         return list(paths or [])
-
-    # -- lifecycle
 
     def on_enter(self):
         self.scan_console()
@@ -352,16 +278,7 @@ class TransferGamesScreen(Screen):
                 "Press Stop first: what has already arrived is kept and the "
                 "copy carries on from there next time.")
 
-    # -- free space, read on entry so the figure is on screen before choosing
-
     def scan_console(self):
-        """Free space, and every game already in the console's game folders.
-
-        Both at once and on entry rather than behind a button. It costs one
-        page and one listing per folder, all of them read-only, and it is the
-        difference between seeing that the console already has a game and
-        finding out thirteen hours later.
-        """
         host = self.connection.host if self.connection else ""
         if not host:
             self._show_panel("warn", "No console address has been entered yet",
@@ -374,9 +291,6 @@ class TransferGamesScreen(Screen):
         def work(control):
             devices = read_storage(host)
             with open_lister(host) as lister:
-                # One walk answers all three. A game installed under its own
-                # title ID is not a file in any of these folders, so the
-                # listings alone could never see it.
                 files, listings, installed = transfer.console_games(
                     lister, device)
             return devices, files, listings, installed
@@ -409,10 +323,6 @@ class TransferGamesScreen(Screen):
         self._hide_panel()
 
     def _on_scan_failed(self, message):
-        # Not fatal, and said rather than swallowed. The space check treats an
-        # unknown figure as unknown rather than as zero, and the queue can
-        # still be built and sent; the user is simply working without the list
-        # of what is already there.
         self._space.setText("The console did not say how much room it has.")
         self._paint_space()
         self._console_heading.setText(
@@ -443,22 +353,13 @@ class TransferGamesScreen(Screen):
         self._paint_space()
 
     def _on_device(self, name):
-        # A different device is a different set of folders and a different
-        # amount of room, so both are read again rather than carried over.
         for item in self._items:
             item.device = name
         self._show_space()
-        # The marks on the queue were made against the folders of the device
-        # that was selected a moment ago. Matching again against the listings
-        # in hand drops them, so a row cannot go on claiming the console has a
-        # file in a folder nobody has looked in yet; the scan below then fills
-        # in what the new device really holds.
         transfer.match_console(self._items, self._listings,
                                self._installed)
         self._fill_table()
         self.scan_console()
-
-    # -- choosing files
 
     def _on_add(self):
         paths = self.choose_files()
@@ -467,16 +368,11 @@ class TransferGamesScreen(Screen):
         return self.add_files(paths)
 
     def add_files(self, paths):
-        """Read the inside of each chosen image and put it in the queue."""
         known = {item.path for item in self._items}
         fresh = [path for path in paths if path not in known]
         device = self._device.currentText() or transfer.DEFAULT_DEVICE
         for path in fresh:
             self._items.append(transfer.inspect(path, device))
-        # Names are settled across the whole queue rather than per file, so two
-        # images that shorten to the same name are told apart before the user
-        # is shown either of them. Only then is the console consulted, because
-        # the name that matters is the one that will land on it.
         transfer.assign_names(self._items)
         transfer.match_console(self._items, self._listings,
                                self._installed)
@@ -513,8 +409,6 @@ class TransferGamesScreen(Screen):
                 continue
             row.setCheckState(0, Qt.Checked if item.wanted else Qt.Unchecked)
             if item.filename != item.name:
-                # The rename is the thing most likely to be mistaken for a
-                # missing file later, so it is marked where it happens.
                 brush = self._brush("info")
                 if brush is not None:
                     row.setForeground(4, brush)
@@ -532,12 +426,6 @@ class TransferGamesScreen(Screen):
         self._update_go()
 
     def _show_installed(self):
-        """Name the queued images the console already has the game of.
-
-        Every one of them, whether ticked or not. They arrive unticked now, so
-        a block that listed only the ticked ones would be empty exactly when
-        it has something to say.
-        """
         group = transfer.installed_on_console(self._items)
         if not group:
             self._installed_panel.set_summary("")
@@ -554,38 +442,15 @@ class TransferGamesScreen(Screen):
         self._installed_panel.setText("\n".join(lines))
 
     def _on_ticked(self, row, column):
-        """The user overruling the proposal. Their decision, not ours."""
         if column != 0:
             return
         path = row.data(0, Qt.UserRole)
         for item in self._items:
             if item.path == path:
                 item.wanted = row.checkState(0) == Qt.Checked
-                # Recorded here because this is the only place a tick is
-                # known to have come from the user. The button reads the
-                # console again on its way to the confirmation box, and the
-                # match that follows used to put the tick back into every row
-                # the console did not hold; unticking eight games and pressing
-                # copy sent all eight of them.
                 item.ticked = item.wanted
-                # Ticking a file the console already has is the only thing
-                # that authorises copying over the top of it, and it is
-                # recorded here because this is the moment the user was
-                # looking at the row that said so.
                 item.overwrite = item.wanted and item.present == "same"
                 break
-        # The plan column and the estimate both change with the tick, so the
-        # table is redrawn rather than left saying something that is no longer
-        # true.
-        #
-        # Queued, and that is not a detail. itemChanged is emitted from inside
-        # QTreeWidgetItem::setCheckState, and _fill_table clears the table,
-        # which deletes every item including the one that call is still
-        # running on. Qt then carries on against freed memory. It survived for
-        # a long time because the block is usually still mapped; under a long
-        # test run it stopped surviving and took the process down with SIGBUS.
-        # Redrawing after Qt has finished with the item costs nothing and
-        # cannot do that.
         self._redraw.start(0)
 
     def _show_unidentified(self):
@@ -610,20 +475,7 @@ class TransferGamesScreen(Screen):
         self._go.setEnabled(bool(transfer.chosen(self._items))
                             and not self._working)
 
-    # -- doing it
-
     def confirm_text(self, queue):
-        """The last thing the user reads before committing to several hours.
-
-        What is about to happen, and nothing else. It used to be built from
-        the whole list, so with one file ticked it still said nine games were
-        ticked and named two duplicates that were not going anywhere. A box
-        that describes the screen's opening proposal rather than the queue is
-        a box nobody can check their decision against.
-
-        Kept apart from confirm() so that what it says can be read back
-        without a modal dialog being put on the screen.
-        """
         lines = [transfer.time_estimate(queue), "", transfer.HONEST_SPEED]
         if self._check_note:
             lines += ["", self._check_note]
@@ -640,7 +492,6 @@ class TransferGamesScreen(Screen):
         return "\n".join(lines)
 
     def confirm(self, queue):
-        """Asked before anything is sent. Overridden in tests."""
         box = QMessageBox(self)
         box.setWindowTitle("Copy to the console")
         box.setText(self.confirm_text(queue))
@@ -649,16 +500,6 @@ class TransferGamesScreen(Screen):
         return box.exec() == QMessageBox.Yes
 
     def _on_go(self):
-        """The button, and the check that should have been here all along.
-
-        The list of what is on the console was read when the screen was
-        entered. By the time the button is pressed it can be an hour old and a
-        run in between can have put a game on the console that it does not
-        mention, which is how somebody was shown "It will be copied" for a game
-        they had just finished copying. So the console is asked again here,
-        before the confirmation is shown and before a byte is sent. It costs
-        one read-only listing per folder.
-        """
         if self._working or not transfer.chosen(self._items):
             return None
         host = self.connection.host if self.connection else ""
@@ -685,7 +526,6 @@ class TransferGamesScreen(Screen):
         return task
 
     def _on_recheck(self, result):
-        """What the console says now, put on the screen before the question."""
         files, listings, installed = result
         self._console_files = list(files or [])
         self._listings = dict(listings or {})
@@ -694,9 +534,6 @@ class TransferGamesScreen(Screen):
         transfer.match_console(self._items, self._listings,
                                self._installed)
         self._stage.setText("")
-        # Redrawn first so that the rows and the ticks behind the box already
-        # say what the box is about to say. A dialog that contradicts the table
-        # under it is worse than either of them alone.
         self._fill_table()
         if not transfer.chosen(self._items):
             self._say_nothing_left()
@@ -704,23 +541,12 @@ class TransferGamesScreen(Screen):
         return self._start_confirmed()
 
     def _on_recheck_failed(self, message):
-        # The console could not be read again. It is said in the box the user
-        # is about to answer rather than in a panel behind it, and the run is
-        # still offered, because every file is checked against a fresh listing
-        # of its folder at the moment it is about to be copied and an identical
-        # file already there is left alone by that check on its own.
         self._stage.setText("")
         self._check_note = CHECK_FAILED
         self._update_go()
         return self._start_confirmed()
 
     def _say_nothing_left(self):
-        """Everything ticked turned out to be on the console already.
-
-        Said in the panel and left there, because this is the answer to the
-        button the user just pressed and they are entitled to see what became
-        of it rather than watching the ticks come out of the rows.
-        """
         group = transfer.already_on_console(self._items)
         names = _and_list([item.name for item in group])
         one = len(group) == 1
@@ -811,19 +637,10 @@ class TransferGamesScreen(Screen):
         self._device.setEnabled(True)
         self._pause.hide()
         self._stop.hide()
-        # What the run did to the console is known here, and the queue is told
-        # before the table is redrawn. Without this a game that had just
-        # finished copying kept its tick and the button came back enabled, and
-        # the console was not listed again until seconds later: enough of a gap
-        # for somebody to press it and start the whole file over.
         transfer.settle_after_run(self._items)
         self._fill_table()
         self._update_go()
-        # What is on the console has just changed, so the list of it is read
-        # again rather than left showing what was there an hour ago.
         self.scan_console()
-
-    # -- progress
 
     def _on_progress(self, progress):
         if not isinstance(progress, transfer.Progress):
@@ -843,8 +660,6 @@ class TransferGamesScreen(Screen):
         elif progress.stage == "done":
             self._file_line.setText("")
             self._file_bar.hide()
-
-    # -- what happened
 
     def _on_finished(self, report):
         lines = []
@@ -888,8 +703,6 @@ class TransferGamesScreen(Screen):
 
     def _on_failed(self, message):
         self._show_panel("error", "This did not finish", message, sticky=True)
-
-    # -- panel, colours and chrome
 
     def _show_panel(self, token, heading, body, sticky=False):
         self._sticky_panel = sticky
@@ -999,7 +812,6 @@ class TransferGamesScreen(Screen):
 
 
 def _and_list(names):
-    """"a", "a and b", "a, b and c". Used in sentences shown to the user."""
     names = [str(name) for name in names if name]
     if not names:
         return "nothing"

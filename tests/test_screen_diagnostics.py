@@ -1,16 +1,3 @@
-"""Builds the diagnostics screen and drives it, against loopback and nothing.
-
-Most of what goes wrong in a Qt screen goes wrong at construction or in the
-wiring between a worker and the widgets, and none of that shows up in a unit
-test of the layers underneath. So the screen is built for real, with a stub
-theme so it does not depend on the shell's own, and driven.
-
-One rule this module keeps, absolutely: every server it talks to is started by
-the test and bound to 127.0.0.1. Nothing here scans, probes or names an address
-that is not loopback. The screen itself no longer has any search of its own to
-exercise.
-"""
-
 import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -36,19 +23,13 @@ from ps3tools.shell.screen import ConnectionState, Services, Theme, \
     THEME_TOKENS
 from ps3tools.screens import diagnostics
 
-# One QApplication for the module. A second one aborts the process, and one
-# per test leaks the first.
 APP = QApplication.instance() or QApplication([])
 
-# A different colour per token, so a test can tell which token a widget was
-# painted from. The real values are the shell's business.
 COLOURS = {token: "#%06x" % (0x010203 + index * 0x111111)
            for index, token in enumerate(THEME_TOKENS)}
 
 
 class StubTheme(Theme):
-    """Any colour per token, and no dependency on the shell's theme landing."""
-
     def colour(self, token):
         return COLOURS[token]
 
@@ -75,7 +56,6 @@ class ScreenCase(FixtureCase):
         APP.processEvents()
 
     def pump(self, milliseconds=60000):
-        """Lets the workers finish and their signals arrive on this thread."""
         self.services.wait(milliseconds)
         for _ in range(5):
             APP.processEvents()
@@ -126,7 +106,6 @@ class Construction(ScreenCase):
                          sorted(key for key, _t, _c in CATEGORIES))
         for label in self.screen.progress_rows.values():
             self.assertEqual(label.text(), "waiting")
-        # Per category, and counted: not one indeterminate bar.
         self.assertEqual(self.screen.overall_progress.maximum(),
                          len(CATEGORIES))
 
@@ -142,8 +121,6 @@ class Construction(ScreenCase):
         self.assertIn("never writes", joined)
 
     def test_a_theme_change_repaints_in_the_colour_a_widget_is_now(self):
-        # Not the one it was built with. A label that has turned red because a
-        # category failed must not go quietly grey when the theme switches.
         label = self.screen.progress_rows["system"]
         self.screen._set_status(label, "not collected")
         self.assertIn(COLOURS["error"], label.styleSheet())
@@ -152,8 +129,6 @@ class Construction(ScreenCase):
         self.assertIn(COLOURS["error"], label.styleSheet())
 
     def test_no_colour_is_named_anywhere_but_through_a_token(self):
-        # Every colour the screen paints has to have come from theme.colour,
-        # so both themes stay legible without this screen being checked twice.
         for label in self.screen.findChildren(QLabel):
             sheet = label.styleSheet()
             for chunk in sheet.split():
@@ -178,15 +153,6 @@ class RefusingToStart(ScreenCase):
 
 
 class ScanStateIsNotOnThisScreen(ScreenCase):
-    """The bug the old window had, stated so it cannot come back.
-
-    The old screen carried a Find button with the scan result beside it, and a
-    scan that came back empty painted "No PS3 found on this network" in red
-    under a populated address while a collection from that address succeeded.
-    The search now lives in the top bar, so the fix asserted here is the strong
-    one: nothing on this screen renders scan state, in any colour, ever.
-    """
-
     def setUp(self):
         super().setUp()
         self.connection.set_host("192.168.1.50")
@@ -222,7 +188,6 @@ class ScanStateIsNotOnThisScreen(ScreenCase):
                 for text in self.widget_text():
                     self.assertNotIn(detail, text)
                     self.assertNotIn("No PS3 found", text)
-                # And the connection verdict the top bar shows is untouched.
                 self.assertEqual(self.connection.connection, "connected")
                 self.assertEqual(self.connection.connection_detail,
                                  "Reached it.")
@@ -234,8 +199,6 @@ class ScanStateIsNotOnThisScreen(ScreenCase):
         self.assertEqual(self.screen.summary_label.text(), before)
 
     def test_the_screen_never_reads_the_scan_side_of_the_connection(self):
-        # A property that raises if anything on this screen so much as looks
-        # at it: the separation is a rule about reads, not only about paint.
         def forbidden(_self):
             raise AssertionError("the diagnostics screen read connection.scan")
 
@@ -262,17 +225,10 @@ class ScanStateIsNotOnThisScreen(ScreenCase):
         self.assertEqual(self.connection.connection, "unreachable")
         self.assertIn("Could not reach", self.connection.connection_detail)
         self.assertIn("Could not reach", self.screen.summary_label.text())
-        # The verdict is the collection's, and the scan state is left alone.
         self.assertEqual(self.connection.scan, "idle")
 
 
 class Roominess(ScreenCase):
-    """Nothing overlaps or clips at the smallest window the shell allows.
-
-    Checked as geometry rather than by eye, because the way this went wrong on
-    a real console was a label one pixel narrower than its own text.
-    """
-
     def lay_out(self, width, height):
         self.screen.resize(width, height)
         self.screen.show()
@@ -281,8 +237,6 @@ class Roominess(ScreenCase):
         APP.processEvents()
 
     def test_no_category_tick_box_is_narrower_than_its_own_label(self):
-        # 760 is roughly what the screen gets inside the shell's 940 minimum
-        # once the sidebar has taken its share.
         self.lay_out(760, 600)
         for key, tick in self.screen.category_boxes.items():
             self.assertGreaterEqual(tick.width(), tick.sizeHint().width(), key)
@@ -305,12 +259,8 @@ class Roominess(ScreenCase):
                                  f"{tick.text()} overlaps {other.text()}")
 
     def test_a_screen_too_tall_for_the_window_scrolls_instead_of_clipping(self):
-        # The shell places screens directly, so overflow has to be handled
-        # here or the bottom of the results is simply not drawn.
         self.lay_out(760, 500)
         body = self.screen.scroller.widget()
-        # The content keeps its own full height, and the viewport is shorter:
-        # that difference is exactly what used to be clipped away.
         self.assertGreaterEqual(body.height(),
                                 body.minimumSizeHint().height())
         self.assertGreater(body.height(),
@@ -407,14 +357,12 @@ class OpeningASavedDiagnostic(ScreenCase):
         self.assertTrue(self.screen.show_button.isEnabled())
         self.assertIn("sample-diagnostic.zip",
                       self.screen.summary_label.text())
-        # The progress column is repurposed to say what is in the file.
         self.assertEqual(self.screen.progress_rows["system"].text(),
                          "collected")
         self.assertTrue(self.screen.analysis.findings,
                         "the sample should produce findings to render")
         self.assertEqual(len(self.cards()),
                          len(self.screen.analysis.findings))
-        # Nothing was asked of a console: there is no address at all.
         self.assertEqual(self.connection.host, "")
         self.assertEqual(self.connection.connection, "unknown")
 
@@ -435,8 +383,6 @@ class OpeningASavedDiagnostic(ScreenCase):
 
 
 class AFullRun(ScreenCase):
-    """The whole screen, against the mock console on loopback."""
-
     def setUp(self):
         super().setUp()
         self.console = MockConsole().start()
@@ -473,7 +419,6 @@ class AFullRun(ScreenCase):
         self.assertIn("Saved to", self.screen.summary_label.text())
         self.assertEqual(busy, [True, False])
 
-        # Per category, and every one of them got there.
         self.assertEqual(self.screen.progress_rows["system"].text(),
                          "collected")
         self.assertEqual(self.screen.overall_progress.value(),
@@ -484,8 +429,6 @@ class AFullRun(ScreenCase):
         self.assertEqual(len(self.cards()),
                          len(self.screen.analysis.findings))
 
-        # The buttons are back, and the run said something about reachability
-        # through the connection rather than through the scan.
         self.assertTrue(self.screen.run_button.isEnabled())
         self.assertFalse(self.screen.stop_button.isEnabled())
         self.assertTrue(self.screen.show_button.isEnabled())
@@ -528,7 +471,6 @@ class AFullRun(ScreenCase):
         self.assertEqual(seen, [{"identify_isos": True}])
 
     def capture_options(self):
-        """What the screen hands runner.run as its options, per call."""
         seen = []
         real = diagnostics.runner.run
 
@@ -544,8 +486,6 @@ class AFullRun(ScreenCase):
         self.screen._start()
         self.screen._stop()
         self.pump()
-        # A cancelled Task never emits finished, so a screen that waited on it
-        # would throw away the zip the run had already written.
         self.assertTrue(self.screen.last_zip)
         self.assertTrue(os.path.exists(self.screen.last_zip))
         self.assertIsNone(self.screen._run_task)
@@ -553,14 +493,6 @@ class AFullRun(ScreenCase):
 
 
 class TheSlowPassIsASubOption(ScreenCase):
-    """Reading inside every disc image is opt-in, and reads as subordinate.
-
-    On a real console with 24 images this pass was the whole of the two minutes
-    the inventory took, while the names and sizes were already in hand in
-    seconds. It is a thing the game inventory can be asked to additionally do,
-    not an eighth category, and it is off until somebody asks.
-    """
-
     def test_it_is_not_one_of_the_categories(self):
         self.assertNotIn("identify_isos", self.screen.category_boxes)
         self.assertNotIn(self.screen.identify_box,
@@ -612,13 +544,6 @@ class TheSlowPassIsASubOption(ScreenCase):
 
 
 class TheRunningCommentary(ScreenCase):
-    """What is happening now, big enough to read, and a list of what happened.
-
-    The complaint this answers is exact: one row reading "waiting" for two
-    minutes. The per-category column stays, because it is the summary, but it
-    cannot be the only thing that moves.
-    """
-
     def test_it_starts_idle_and_empty(self):
         self.assertIn("Not collecting", self.screen.activity_label.text())
         self.assertEqual(self.screen.detail_log.toPlainText(), "")
@@ -669,7 +594,6 @@ class TheRunningCommentary(ScreenCase):
         self.assertGreater(activity.fontMetrics().height(),
                            row.fontMetrics().height())
         self.assertIn("font-weight: 600", activity.styleSheet())
-        # And the log beside it is a panel rather than a line.
         self.assertGreaterEqual(self.screen.detail_log.height(), 120)
         self.assertFalse(self.screen.detail_log.isHidden())
 
@@ -693,8 +617,6 @@ class TheRunningCommentary(ScreenCase):
 
 class Layering(unittest.TestCase):
     def test_importing_the_screen_loads_no_write_client(self):
-        # In a clean interpreter, so a sibling screen's tests importing the
-        # patcher in the same process cannot make this pass by accident.
         script = (
             "import sys\n"
             "from ps3tools.screens import diagnostics\n"
@@ -712,8 +634,6 @@ class Layering(unittest.TestCase):
                           if line.startswith("LOADED:")], ["LOADED:"])
 
     def test_the_two_dead_endpoints_are_not_mentioned(self):
-        # /sysinfo.ps3 and /info.ps3 answer 501 on a real console and have been
-        # taken out of the collectors. Nothing here may still ask for them.
         with open(os.path.join(ROOT, "ps3tools", "screens",
                                "diagnostics.py"), encoding="utf-8") as handle:
             source = handle.read()

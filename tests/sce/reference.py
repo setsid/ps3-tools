@@ -1,14 +1,3 @@
-"""Runs the real scetool.exe so its output can be compared against ours.
-
-scetool resolves data/keys relative to the working directory and is a Windows
-process, so it cannot be handed a Linux path. Both of those are worked around
-here by copying it and its data into one scratch directory and running it from
-inside that with plain relative names. It writes everything to stderr, so
-stderr is captured as the output.
-
-This is test scaffolding. Nothing the program ships ever calls it.
-"""
-
 import os
 import shutil
 import subprocess
@@ -21,7 +10,7 @@ EXTRA_DLL = os.path.join(os.path.expanduser("~"), "bo1-BLES01031",
 
 
 class NoScetool(Exception):
-    """scetool.exe cannot be run here, so the comparison has to be skipped."""
+    pass
 
 
 class Scetool:
@@ -50,18 +39,12 @@ class Scetool:
             return False
 
     def run(self, args, timeout=600):
-        """Returns scetool's combined output. It writes to stderr."""
         result = subprocess.run([self.exe] + list(args), cwd=self.workdir,
                                 stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, timeout=timeout)
         return result.stdout.decode("utf-8", "replace")
 
     def bring_in(self, path, name=""):
-        """Copies a file into the working directory and returns its name.
-
-        scetool is a Windows process and cannot open /home/..., so everything
-        it touches has to sit beside it under a plain name.
-        """
         name = name or os.path.basename(path).replace(" ", "_")
         shutil.copy2(path, os.path.join(self.workdir, name))
         return name

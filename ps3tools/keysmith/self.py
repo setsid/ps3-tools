@@ -1,25 +1,3 @@
-"""Reading a SELF: headers, metadata, and the keys that open it.
-
-Nothing here writes a file. Decryption of the section data lives in elf.py and
-rebuilding lives in sign.py, so this module can be used to describe a file that
-no key in hand will open.
-
-The two-layer scheme, since it is the part that costs people an evening:
-
-  * The metadata info is 0x40 bytes at metadata_offset + 0x20. For an NPDRM
-    SELF it is wrapped twice. The klicensee is first decrypted in ECB with
-    NP_klic_key to give the per-title key, that key decrypts the block in CBC
-    with a zero IV, and the per-revision erk and riv decrypt what comes out.
-    A non-NPDRM SELF has only the second of those layers.
-  * Everything from metadata_offset + 0x60 up to the signature is one AES-CTR
-    stream under the key and IV that block carried.
-
-The check that the key was right is that the metadata info decrypts with two
-blocks of padding that are zero. That is the only self-check the format gives,
-so a wrong klicensee is reported as a wrong klicensee rather than as a parse
-failure forty fields later.
-"""
-
 import struct
 import zlib
 
@@ -33,11 +11,8 @@ from .structs import (AppInfo, CONTROL_NPDRM, ControlInfo, ElfHeader,
                       SECTION_TYPE_SCEV, SECTION_TYPE_SHDR, SceHeader,
                       SceVersionInfo, SectionHeader, SectionInfo, SelfHeader)
 
-# app_info.self_type values that mean the klicensee layer is present.
 NPDRM_SELF_TYPE = 8
 
-# A fake-signed SELF carries this key revision and no usable signature. scetool
-# calls it DEBUG and refuses the file; stage four reads them instead.
 DEBUG_KEY_REVISION = 0x8000
 
 SELF_TYPE_NAMES_FOR_KEYS = {
@@ -47,20 +22,11 @@ SELF_TYPE_NAMES_FOR_KEYS = {
 
 
 def effective_klicensee(store, klicensee):
-    """The klicensee actually used, which is NP_klic_free when none is given.
-
-    A FREE licensed disc EBOOT carries no klicensee of its own. Working that
-    out in one place matters because the same value opens the metadata and
-    keys the NPDRM control info hash, and the two silently disagreeing would
-    give a file that decrypts and will not load.
-    """
     klic = bytes(klicensee) if klicensee else b""
     return klic or store.named_key("NP_klic_free")
 
 
 class Metadata:
-    """The decrypted metadata: header, section headers, keys, optional data."""
-
     def __init__(self, info, header, sections, key_material, optional,
                  signature, raw_length, start_iv):
         self.info = info
@@ -82,8 +48,6 @@ class Metadata:
 
 
 class SelfFile:
-    """One SELF, parsed. Decryption of the metadata is done on request."""
-
     def __init__(self, data, path=""):
         self.data = memoryview(bytes(data))
         self.raw = bytes(data)
@@ -91,8 +55,6 @@ class SelfFile:
         self.metadata = None
         self.keyset = None
         self._parse()
-
-    # -- construction
 
     @classmethod
     def from_file(cls, path):
@@ -136,8 +98,6 @@ class SelfFile:
             self.control_infos.append(block)
             at += block.size
 
-        # Section headers sit in the clear at the end of a retail SELF. A file
-        # built without them is legal, so their absence is not an error.
         self.section_headers = []
         at = self.self_header.shdr_offset
         if at and self.elf_header.shnum:
@@ -146,8 +106,6 @@ class SelfFile:
                 for index in range(self.elf_header.shnum):
                     self.section_headers.append(SectionHeader.read(
                         data, at + index * SectionHeader.SIZE, path))
-
-    # -- what the file says about itself
 
     @property
     def is_npdrm(self):
@@ -159,12 +117,6 @@ class SelfFile:
 
     @property
     def npdrm(self):
-        """The NPDRM control block, or None if the file has none.
-
-        None is the answer that matters: a SELF rebuilt without this block
-        gives 8001000F on a console that checks licences, so callers compare
-        against None rather than assuming it is there.
-        """
         for block in self.control_infos:
             if block.info_type == CONTROL_NPDRM:
                 return NpdrmInfo.read(block.payload, self.path)
@@ -174,16 +126,7 @@ class SelfFile:
     def keyset_self_type(self):
         return SELF_TYPE_NAMES_FOR_KEYS.get(self.app_info.self_type, "")
 
-    # -- decryption
-
     def metadata_key_material(self, klicensee=b"", store=None):
-        """The 0x40 bytes of metadata info, decrypted, and the keyset used.
-
-        Every keyset for this revision is tried and the one whose padding comes
-        out zero is the answer. That is deliberate: two keysets can carry the
-        same revision, and picking the first and reporting a failure elsewhere
-        is how an hour goes missing.
-        """
         store = store or keymod.load()
         offset = self.sce.metadata_offset + SceHeader.SIZE
         if offset + MetadataInfo.SIZE > len(self.raw):
@@ -223,16 +166,12 @@ class SelfFile:
             path=self.path, field="metadata info")
 
     def decrypt_metadata(self, klicensee=b"", store=None):
-        """Reads the metadata header, section headers, keys and signature."""
         if self.metadata is not None:
             return self.metadata
         info, keyset = self.metadata_key_material(klicensee, store)
         self.keyset = keyset
 
         start = self.sce.metadata_offset + SceHeader.SIZE + MetadataInfo.SIZE
-        # header_length covers everything up to the start of the section data,
-        # so the encrypted metadata run is what is left of it after the point
-        # the run begins.
         available = self.sce.header_length - start
         if available <= 0:
             raise TruncatedFile(
@@ -258,30 +197,12 @@ class SelfFile:
                                  optional, signature, available, info.iv)
         return self.metadata
 
-    # -- the figure scetool prints, for comparison only
-
     def printed_iv(self, metadata):
-        """scetool prints the metadata IV after it has been used as a counter.
-
-        Its CBC and CTR helpers write the counter back over the IV, and the
-        print happens afterwards, so what it shows is the starting IV plus one
-        per sixteen bytes of metadata. Reproduced here only so the two can be
-        compared field for field without the difference looking like a bug.
-        """
         blocks = (metadata.raw_length + 15) // 16
         value = int.from_bytes(metadata.start_iv, "big")
         return ((value + blocks) & ((1 << 128) - 1)).to_bytes(16, "big")
 
-    # -- section data
-
     def section_bytes(self, section, metadata):
-        """One metadata section's bytes, decrypted and decompressed.
-
-        Compression is zlib with a header, so the length that comes out is the
-        program header's file size rather than anything the section itself
-        records. A section that decompresses to a different length is reported
-        as that, because the alternative is an ELF that is quietly short.
-        """
         start = section.data_offset
         end = start + section.data_size
         if end > len(self.raw):
@@ -307,14 +228,6 @@ class SelfFile:
         return blob
 
     def to_elf(self, klicensee=b"", store=None):
-        """The original ELF, rebuilt.
-
-        The file is assembled at the offsets the ELF headers give rather than
-        by concatenating sections in order, because the two are not the same:
-        a PS3 SELF routinely carries segments whose file offsets leave gaps,
-        and writing them end to end gives a file that is the right length and
-        wrong everywhere after the first gap.
-        """
         metadata = self.decrypt_metadata(klicensee, store)
         out = bytearray()
 
@@ -349,12 +262,8 @@ class SelfFile:
             elif section.section_type == SECTION_TYPE_SHDR:
                 put(self.elf_header.shoff, blob)
             elif section.section_type == SECTION_TYPE_SCEV:
-                # The SCE version block. It has no home in the ELF and scetool
-                # does not write it out either, so it is read and dropped.
                 continue
 
-        # Section headers sit in the clear in a retail SELF, and when they do
-        # there is no metadata section carrying them.
         if self.section_headers and self.elf_header.shoff:
             blob = b"".join(shdr.pack() for shdr in self.section_headers)
             put(self.elf_header.shoff, blob)

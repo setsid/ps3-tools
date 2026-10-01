@@ -1,18 +1,4 @@
 #!/usr/bin/env python3
-"""Runs the whole suite under an audit hook that refuses anything off-loopback.
-
-Not a unittest: it has to wrap the entire run, and a test cannot install an
-audit hook over its own runner usefully. Run it the same way CI would, or
-before a release.
-
-    python3 tests/check-no-network.py
-
-Exits non-zero if any test connected to, bound to, or resolved anything that is
-not 127.0.0.1. There is a live console on this network and the whole test suite
-is built to stay off it; this is the thing that proves it rather than asserting
-it.
-"""
-
 import os
 import sys
 import unittest

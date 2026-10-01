@@ -1,17 +1,6 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 setsid
 # SPDX-License-Identifier: MIT
-#
-# Permission is hereby granted, free of charge, to any person obtaining a copy
-# of this software and associated documentation files (the "Software"), to deal
-# in the Software without restriction. The full text is in LICENSE, in the
-# repository this file ships with.
-"""Patch the MW3 PS3 multiplayer binary so a failed Demonware profile lookup
-stops being fatal.
-
-BLES01428 TU 1.24. Operates on a decrypted or RAM reconstructed ELF, not on the
-encrypted default_mp.self.
-"""
 
 import argparse
 import hashlib
@@ -21,9 +10,6 @@ import sys
 
 VADDR = 0x00340D20
 
-# bl 0x43f010 / cmpwi r27,2 / ori r28,r3,0 / bne 0x340dc0
-# The site is located by signature rather than by offset so the tool still works
-# on a rebased or differently reconstructed image.
 SIG_STOCK = bytes.fromhex("480FE2F9 2C1B0002 607C0000 408200 9C".replace(" ", ""))
 SIG_PATCHED = bytes.fromhex("480FE2F9 2C1B0002 3B800000 408200 9C".replace(" ", ""))
 
@@ -41,7 +27,6 @@ def sha1(path):
 
 
 def load_segments(data):
-    """Return (offset, vaddr, filesz) for each PT_LOAD, or None if not an ELF64 BE."""
     if data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 2:
         return None
     phoff = struct.unpack_from(">Q", data, 0x20)[0]
@@ -67,7 +52,6 @@ def vaddr_to_offset(segments, vaddr):
 
 
 def find_site(data):
-    """Return (offset, state) where state is 'stock' or 'patched'."""
     for sig, state in ((SIG_STOCK, "stock"), (SIG_PATCHED, "patched")):
         hits = []
         start = 0

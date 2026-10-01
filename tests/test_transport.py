@@ -1,9 +1,3 @@
-"""The read-only guarantee.
-
-These are the tests that matter most in this repo. Everything else being wrong
-produces a bad report; this being wrong writes to somebody's console.
-"""
-
 from support import FixtureCase
 from ps3diag import transport
 
@@ -36,8 +30,6 @@ class Refused(FixtureCase):
             self.refuse(path)
 
     def test_syscall8_is_never_fetched(self):
-        # On several builds fetching this toggles the syscall state rather than
-        # reporting it, so it is denied outright rather than being trusted.
         self.refuse("/syscall8.ps3")
         self.refuse("/syscall.ps3")
 
@@ -46,8 +38,6 @@ class Refused(FixtureCase):
         self.refuse("/dev_blind/vsh")
 
     def test_a_query_string_is_never_sent(self):
-        # webMAN takes its instructions in the query string, so a path with one
-        # is refused even when the path itself is on the allowlist.
         self.refuse("/setup.ps3?fanc=0")
         self.refuse("/cpursx.ps3?up")
         self.refuse("/?mount=1")
@@ -57,8 +47,6 @@ class Refused(FixtureCase):
         self.refuse("/dev_hdd0/../../dev_flash")
 
     def test_endpoints_a_real_console_answered_501_to_are_gone(self):
-        # Both were guesses from the naming convention. A real webMAN 1.47.48q
-        # answers 501 to each, so they are not requested at all any more.
         self.refuse("/sysinfo.ps3")
         self.refuse("/info.ps3")
 
@@ -91,8 +79,6 @@ class Downloads(FixtureCase):
 
 
 class ByteReads(FixtureCase):
-    """A small binary read is its own permission, narrower than a download."""
-
     def test_param_sfo_may_be_read_verbatim(self):
         for path in ("/dev_hdd0/game/BLES01717/PARAM.SFO",
                      "/dev_hdd0/game/BLES01428/USRDIR/PARAM.SFO"):
@@ -111,15 +97,6 @@ class ByteReads(FixtureCase):
 
 
 class NonAsciiFtp(FixtureCase):
-    """The bug that broke every collector against a real console.
-
-    webMANftpd puts a raw 0xb0 in the status reply it sends before a data
-    transfer. ftplib has decoded the control connection as strict UTF-8 since
-    Python 3.9, so every LIST died with "'utf-8' codec can't decode byte 0xb0"
-    and four collectors reported nothing. The mock reproduces the byte at the
-    same offsets the console produced.
-    """
-
     def lister(self, **kwargs):
         import ftplib
         from mock_webman import MockWebmanFtp
@@ -144,8 +121,6 @@ class NonAsciiFtp(FixtureCase):
         self.assertTrue(entries)
 
     def test_the_byte_lands_where_the_real_console_put_it(self):
-        # /dev_hdd0/ produced "position 41" on the console. If the mock stops
-        # matching that, it has stopped reproducing the fault.
         from mock_webman import TRANSFER_REPLY
         reply = TRANSFER_REPLY.format(path="/dev_hdd0/")
         self.assertEqual(reply.index("\xb0"), 41)
@@ -162,8 +137,6 @@ class NonAsciiFtp(FixtureCase):
         entries, unparsed = parse_ftp_list(listing.list_dir("/dev_hdd0/"))
         names = [entry["name"] for entry in entries]
         self.assertEqual(unparsed, [])
-        # A latin-1 filename, a latin-1 degree sign mid-name, and a genuinely
-        # UTF-8 one all have to survive the same round trip.
         self.assertIn("Caf\u00e9 Racer [BLES01234].iso", names)
         self.assertIn("Temperature 40\u00b0C log.txt", names)
         self.assertIn("Caf\u00e9 properly encoded.iso", names)
@@ -173,9 +146,6 @@ class NonAsciiFtp(FixtureCase):
         self.assertTrue(listing.list_dir("/dev_hdd0/").splitlines())
 
     def test_force_byte_safe_rebuilds_the_reader_not_just_the_attribute(self):
-        # Setting ftp.encoding alone is not enough: ftplib builds its reader
-        # once, in connect(), and a connection handed over by somebody else is
-        # already wrapped in a strict decoder.
         import ftplib
         from mock_webman import MockWebmanFtp
         server = MockWebmanFtp().start()
@@ -194,7 +164,7 @@ class NonAsciiFtp(FixtureCase):
 class Recoding(FixtureCase):
     def test_latin_1_round_trips_to_real_text(self):
         from ps3diag.parsers import recode_ftp_line
-        raw = "Caf\u00c3\u00a9"          # UTF-8 bytes read as latin-1
+        raw = "Caf\u00c3\u00a9"
         self.assertEqual(recode_ftp_line(raw), "Caf\u00e9")
 
     def test_a_line_that_is_not_utf_8_keeps_its_latin_1_reading(self):
@@ -224,8 +194,6 @@ class ProbeBehaviour(FixtureCase):
         self.assertEqual(len(responses), 2)
 
     def test_get_refuses_before_opening_a_socket(self):
-        # No opener is installed, so if the guard did not fire first this would
-        # attempt a real connection. It must raise instead.
         probe = transport.HttpProbe("192.168.1.42")
         with self.assertRaises(transport.UnsafeRequest):
             probe.get("/mount.ps3")

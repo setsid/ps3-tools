@@ -1,16 +1,8 @@
-"""Tests for patch-state detection.
-
-Entirely offline. Nothing here talks to a console, and the only real artefact
-set used is the sample zip in the fixtures folder.
-"""
-
 import base64
 import json
 import os
 import unittest
 
-# support puts the repo root on the path, so it has to come first: importing
-# ps3diag before it means this module cannot be run on its own.
 from support import FIXTURES as FIXTURE_ROOT, ROOT  # noqa: F401
 from ps3diag import patchstate
 from ps3diag.artefacts import ArtefactSet
@@ -31,7 +23,6 @@ def fixture(name):
 
 
 def game_set(entries, installed=None, extra=None, status="ok"):
-    """An artefact set carrying one GAMES folder and nothing else."""
     facts = {"folders": {"dev_hdd0/GAMES": {
         "device": "dev_hdd0", "folder": "GAMES", "count": len(entries),
         "entries": entries}}}
@@ -123,8 +114,6 @@ class HeaderBytesTests(unittest.TestCase):
 
 
 class DecryptedTests(unittest.TestCase):
-    """The path that reuses each patcher's own site finding."""
-
     def patcher(self, kind):
         module = patchstate.patcher_module(kind)
         if module is None:
@@ -152,27 +141,16 @@ class DecryptedTests(unittest.TestCase):
         self.assertIn("nop", patched["evidence"])
 
     def test_a_patched_binary_with_padding_before_the_call(self):
-        # Black Ops II's multiplayer binary, as it came back off the user's
-        # own console: patched by this tool and read as unrecognised, while
-        # the campaign binary beside it read correctly. The two are compiled
-        # separately, and a nop between the size argument and the call is
-        # ordinary output. Taking the first nop found the padding.
         self.patcher("bo2")
         stock = patchstate.decrypted_state(fixture("bo2/mp-stock.elf"), "bo2")
         patched = patchstate.decrypted_state(fixture("bo2/mp-patched.elf"),
                                              "bo2")
         self.assertEqual(stock["state"], patchstate.UNPATCHED)
         self.assertEqual(patched["state"], patchstate.PATCHED)
-        # The call is the last of the instructions laid down, and the padding
-        # sits two before it. Both are offered; which one this build uses is
-        # settled against the offset recorded for the title.
         self.assertEqual(patched["offsets"], (0x114, 0x11C))
         self.assertEqual(stock["offset"], 0x11C)
 
     def test_the_stock_call_is_found_at_the_same_place_either_way(self):
-        # The patched read has to land on the offset the stock read gives, or
-        # the two disagree about where the site is and the file is reported as
-        # a build the fix was not written for.
         self.patcher("bo2")
         for stock_name, patched_name in (
                 ("bo2/spzm-stock.elf", "bo2/spzm-patched.elf"),
@@ -210,10 +188,6 @@ class TitleMatchingTests(unittest.TestCase):
         self.assertIn(("mw3", "BLES01428"), found)
 
     def test_every_published_release_is_matched_on_its_title_id(self):
-        # The title IDs the diagnostic half recognises and the ones the patcher
-        # half recognises are the same set, written out in both places because
-        # the read-only half is not allowed to import the other one. A drift
-        # between them shows up as a game the report cannot name.
         for spec in patchstate.TITLES:
             for title_id in spec.title_ids:
                 found, matched, how = patchstate._match(directory(title_id))
@@ -429,9 +403,6 @@ class FindingTests(unittest.TestCase):
         self.assertNotIn("mw3-psn-fix-not-applied", found)
 
     def test_two_patched_files_and_one_unreadable_is_not_called_applied(self):
-        """The Black Ops II repository publishes no patched size for
-        t6_ps3f.self, so the honest answer for that file is unknown and the
-        title as a whole cannot be called done."""
         artefacts = game_set(
             [directory("BLES01717")],
             installed=usrdir("BLES01717", [
@@ -477,8 +448,6 @@ class FindingTests(unittest.TestCase):
 
 
 class RobustnessTests(unittest.TestCase):
-    """Nothing in this module may raise, whatever it is handed."""
-
     def broken_sets(self):
         yield ArtefactSet()
         yield ArtefactSet({"categories": "not a list"}, {})
@@ -547,15 +516,6 @@ if __name__ == "__main__":
 
 
 class BundledPatchers(unittest.TestCase):
-    """The two fix scripts have to be found with nothing set up.
-
-    They used not to be: they lived in sibling checkouts that never shipped, so
-    on a real console every file on the patcher screen came back "not
-    recognised" while the console was perfectly fine. The copies in
-    tools/patchers are what an exe carries, and a source checkout has to find
-    the same ones by the same route.
-    """
-
     def setUp(self):
         self._saved = dict(patchstate._patchers)
         patchstate._patchers.clear()
@@ -583,9 +543,6 @@ class BundledPatchers(unittest.TestCase):
                              os.path.join(wanted, filename))
 
     def test_each_one_exposes_the_functions_the_tool_calls(self):
-        # Named one at a time rather than checked with a loop: these are the
-        # exact attributes patchstate and flow reach for, and a rename in
-        # either script has to fail here rather than on somebody's console.
         bo2 = patchstate.patcher_module("bo2")
         for name in ("find_call", "find_construct", "find_format_string",
                      "u32", "NOP", "LI_R4_1B8"):
@@ -628,16 +585,6 @@ class AMissingPatcher(unittest.TestCase):
 
 
 class TheUpdateTheFixWasVerifiedOn(unittest.TestCase):
-    """titles.verified_update_for. A fact about this program, not about Sony.
-
-    The number this returns is the build somebody watched the fix work on. It
-    happens to be the newest update for both games today, which is exactly why
-    it is written down separately: the day another update ships, a check made
-    against the manifest would start telling every user their console is wrong,
-    and a check made against this would go on saying the only thing anyone here
-    can support.
-    """
-
     def test_the_two_verified_releases_have_the_confirmed_build(self):
         from ps3tools import titles
         self.assertEqual(titles.verified_update_for("BLES01717"), "1.19")
@@ -648,9 +595,6 @@ class TheUpdateTheFixWasVerifiedOn(unittest.TestCase):
         for key in ("bo2", "mw3"):
             config = titles.TITLES[key]
             self.assertIn("verified_update", config)
-            # Deliberately two keys with the same value today. They answer
-            # different questions and one of them is allowed to move on its
-            # own; a single key would make that impossible to express.
             self.assertIn("latest_update", config)
 
     def test_a_release_nobody_has_confirmed_has_no_expected_version(self):
@@ -658,7 +602,6 @@ class TheUpdateTheFixWasVerifiedOn(unittest.TestCase):
         for title_id in ("BLES01430", "NPEB01204", "BLJM60548"):
             self.assertTrue(titles.is_recognised(title_id), title_id)
             self.assertFalse(titles.is_verified(title_id), title_id)
-            # None means "nothing to compare against", never "out of date".
             self.assertIsNone(titles.verified_update_for(title_id), title_id)
 
     def test_a_title_id_that_is_neither_game_says_nothing(self):
@@ -668,19 +611,6 @@ class TheUpdateTheFixWasVerifiedOn(unittest.TestCase):
         self.assertIsNone(titles.verified_update_for(None))
 
     def test_every_verified_release_has_a_package_hash_for_that_build(self):
-        """Where a package hash does any work, a verified release has one.
-
-        A hash exists so a title-update check can say which update is
-        installed, and a verified release missing one would be a version the
-        tool claims to have confirmed and cannot recognise.
-
-        That only holds for a game with such a check. Black Ops 1 has none:
-        its fix finds its own patch site rather than trusting an offset that
-        is right for one build, so its releases are confirmed on hardware
-        with no hash and nothing goes looking for one. Being confirmed and
-        having a hash are separate, and publishes_update_hashes is which is
-        which.
-        """
         from ps3tools import titles
         for title_id in titles.VERIFIED_TITLE_IDS:
             if not titles.publishes_update_hashes(title_id):
@@ -690,9 +620,6 @@ class TheUpdateTheFixWasVerifiedOn(unittest.TestCase):
                           title_id)
 
     def test_a_release_confirmed_on_hardware_reads_as_confirmed(self):
-        """Dropping these to satisfy the hash rule was tried once. It made
-        the screen say nobody had confirmed the fix on the one release it had
-        been proved on."""
         from ps3tools import titles
         for title_id in ("BLES01031", "BLUS30591"):
             self.assertTrue(titles.is_verified(title_id), title_id)

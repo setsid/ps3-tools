@@ -1,5 +1,3 @@
-"""The layer boundary: a set from a live run and one from a zip behave alike."""
-
 import json
 import os
 import tempfile
@@ -90,8 +88,6 @@ class Convenience(FixtureCase):
 
 
 class SavedDiagnostic(FixtureCase):
-    """Loading a zip with no console present is the whole point of the split."""
-
     def setUp(self):
         self.artefacts = ArtefactSet.from_zip(
             fixture_path("sample-diagnostic.zip"))

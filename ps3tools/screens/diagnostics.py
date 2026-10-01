@@ -1,31 +1,3 @@
-"""The diagnostics screen: collect from a console, analyse, show what is wrong.
-
-A port of the old one-window tkinter tool onto the Qt shell. The collection
-itself is unchanged, because it was never the problem: everything here calls
-into ps3diag exactly as the old window did, on a worker, and interprets nothing
-of its own.
-
-Two things are deliberately different from the window this replaces.
-
-The first is the status bug. The old window drove one status line from two
-unrelated facts, so a subnet scan that found nothing would sit there in red
-saying "No PS3 found on this network" while a collection from the typed address
-was working perfectly. The fix here is absolute rather than careful: this
-screen does not render scan state at all. It never reads connection.scan, it
-owns no search control, and the only reachability it ever writes is the verdict
-of a collection it actually ran. The address and the search live in the top
-bar, which is the one place either belongs.
-
-The second is the findings list. It used to be one long scrolling block of text
-with the severity mixed into the prose, which for an audience that does not
-know what any of it means is the same as no findings at all. Findings are now
-cards grouped under a severity heading and filterable by severity, each
-carrying its explanation and its suggested fix in full. Neither of those is
-behind a disclosure control on purpose: somebody who cannot read the title will
-not click to expand it. Evidence is the one thing that folds away, because it
-is the part the user is not expected to read.
-"""
-
 import os
 import subprocess
 import sys
@@ -48,30 +20,18 @@ from ps3tools.shell import widgets
 from ps3tools.shell.registry import register
 from ps3tools.shell.screen import Screen
 
-# Three across, and the grid is built to that number in two places.
 COLUMNS = 3
 
-# Enough for a status label plus its descenders at the shell's smallest window.
 ROW_HEIGHT = 24
 
-# How far a sub-option sits in from the tick boxes it belongs under. Roughly a
-# tick indicator plus its gap, so it reads as subordinate to the row above.
 SUB_INDENT = 26
 
-# The running commentary. Big enough to read across the room, because during a
-# collection that takes minutes it is the only thing on the screen that moves.
 ACTIVITY_POINT_SIZE = 15
-# Nine or so lines of history at the sizes the shell uses. Enough to see that
-# the run is working through a folder rather than stuck on one file.
 LOG_HEIGHT = 150
-# A four minute run can emit a few thousand lines and none of the old ones are
-# worth the memory.
 LOG_LINES = 400
 
 IDLE_ACTIVITY = "Not collecting. Press Collect diagnostics to start."
 
-# Said in full on the tick box's own line, because the cost of this option is
-# the whole reason it is an option.
 IDENTIFY_LABEL = ("Read inside every disc image to identify it "
                   "(slow: adds minutes)")
 IDENTIFY_HINT = (
@@ -81,8 +41,6 @@ IDENTIFY_HINT = (
     "couple of dozen images it adds a minute or more to the collection. The "
     "names, sizes and regions above are collected either way.")
 
-# The words shown against each category. The domain's own status names are
-# ok/partial/failed/skipped, which mean nothing to the audience.
 STATUS_TEXT = {
     "waiting": "waiting",
     "running": "collecting",
@@ -118,8 +76,6 @@ NOTHING_STOOD_OUT = ("Nothing stood out. None of the faults this tool knows "
 
 
 def show_in_folder(path):
-    """Opens the containing folder with the file selected where the platform
-    supports it. Never raises: this is a convenience, not the deliverable."""
     folder = os.path.dirname(os.path.abspath(path))
     try:
         if sys.platform == "win32":
@@ -145,13 +101,6 @@ def _clear(layout):
 
 
 class FindingCard(QFrame):
-    """One finding. Title, explanation and fix all visible at once.
-
-    The severity is carried by a coloured stripe down the left edge rather than
-    by the wording, so the three groups are told apart at a glance without
-    anybody having to know that "warn" is less serious than "error".
-    """
-
     def __init__(self, finding, colours, parent=None):
         super().__init__(parent)
         self.finding = finding
@@ -242,10 +191,6 @@ class DiagnosticsScreen(Screen):
     tile = "DX"
     order = 10
 
-    #: Replaced by the tests so a whole run can be driven against the mock
-    #: console on loopback. Returns (http, ftp) for a host, or None to let the
-    #: runner build its own. The same seam runner.run itself offers, for the
-    #: same reason: nothing in the test suite may touch a real console.
     transport_factory = None
 
     def __init__(self, services, parent=None):
@@ -266,16 +211,7 @@ class DiagnosticsScreen(Screen):
         self._apply_theme()
         self._render_findings(None)
 
-    # --- construction ------------------------------------------------------
-
     def _tint(self, widget, token, extra=""):
-        """Colour from a token, remembered so a theme change can repaint it.
-
-        The token is kept on the widget rather than in the list, because
-        several of these change token as the run goes on and a theme switch
-        halfway through must repaint them in the colour they are now, not the
-        one they were built with.
-        """
         widget.setProperty("colourExtra", extra)
         self._tinted.append(widget)
         self._paint(widget, token)
@@ -288,13 +224,6 @@ class DiagnosticsScreen(Screen):
 
     @staticmethod
     def _group(title):
-        """A group box whose layout is not pressed against its own border.
-
-        Qt reserves only the title's height at the top of a group box, so a
-        default four pixel top margin puts the first control into the frame
-        line. These numbers are the ones the screen is designed at; every box
-        uses them so the columns down the screen line up.
-        """
         box = QGroupBox(title)
         layout = QVBoxLayout(box)
         layout.setContentsMargins(14, 14, 14, 14)
@@ -302,11 +231,6 @@ class DiagnosticsScreen(Screen):
         return box, layout
 
     def _build(self):
-        # Everything sits in a scroller. Four group boxes and a findings list
-        # do not fit in the shell's smallest window at any spacing worth
-        # having, and the shell places screens directly with nothing to scroll
-        # them, so without this the choice is a cramped screen or a clipped
-        # one. Scrolled, the layout can be sized for reading.
         frame = QVBoxLayout(self)
         frame.setContentsMargins(0, 0, 0, 0)
         self.scroller = QScrollArea()
@@ -340,14 +264,6 @@ class DiagnosticsScreen(Screen):
         outer.addWidget(self._build_results(), 1)
 
     def _build_console(self):
-        """Which console this will read, and nothing about finding one.
-
-        There is deliberately no search control and no scan line here. Both
-        used to live on this screen, and the scan line beside them is what
-        produced "No PS3 found on this network" in red underneath a populated
-        address during a working collection. The address and the search belong
-        to the top bar; this box only says which address is in force.
-        """
         box, layout = self._group("Your PS3")
 
         self.address_label = QLabel()
@@ -367,10 +283,6 @@ class DiagnosticsScreen(Screen):
         box, layout = self._group("What to collect")
 
         grid = QGridLayout()
-        # The three columns are given equal stretch and a wide gutter so the
-        # longest label cannot grow into its neighbour: without the stretch the
-        # columns size to their own contents and "webMAN configuration" ends up
-        # touching the tick box to its right.
         grid.setHorizontalSpacing(28)
         grid.setVerticalSpacing(10)
         grid.setContentsMargins(0, 0, 0, 2)
@@ -381,20 +293,12 @@ class DiagnosticsScreen(Screen):
         def add(key, title, row, column):
             tick = QCheckBox(title)
             tick.setChecked(True)
-            # Room for the descenders in the label and for the tick indicator
-            # beside it at the smallest window the shell allows.
             tick.setMinimumHeight(22)
             tick.setMinimumWidth(tick.sizeHint().width())
             tick.toggled.connect(self._remember)
             self.category_boxes[key] = tick
             grid.addWidget(tick, row, column)
 
-        # The game inventory is placed by hand at the start of a row of its
-        # own, and everything else fills the grid in collection order. The one
-        # sub-option below is indented under the left edge of the grid, so a
-        # game inventory that happened to land in the middle column would
-        # leave that sub-option sitting under whichever category shared its
-        # row. Adding an eighth category is what made that happen.
         others = [item for item in CATEGORIES if item[0] != "games"]
         last = [item for item in CATEGORIES if item[0] == "games"]
         for index, (key, title, _collect) in enumerate(others):
@@ -424,14 +328,6 @@ class DiagnosticsScreen(Screen):
         return box
 
     def _build_identify_option(self):
-        """The one sub-option: reading inside the disc images.
-
-        Indented under the category grid rather than given a box of its own,
-        because it is not a category in its own right. The runner is handed
-        the ticked categories; this is a thing the game inventory can
-        additionally be asked to do, and it costs minutes, so it is off until
-        it is asked for.
-        """
         row = QHBoxLayout()
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(0)
@@ -453,7 +349,6 @@ class DiagnosticsScreen(Screen):
         column.addWidget(self.identify_hint)
         row.addLayout(column, 1)
 
-        # Nothing to read inside if the inventory is not being collected.
         games = self.category_boxes["games"]
         games.toggled.connect(self._identify_enabled)
         self._identify_enabled(games.isChecked())
@@ -495,13 +390,6 @@ class DiagnosticsScreen(Screen):
     def _build_progress(self):
         box, layout = self._group("Progress")
 
-        # Determinate, and counted in categories. An indeterminate bar tells a
-        # worried user nothing except that something is still happening, which
-        # during a five minute collection is the one thing they already know.
-        # The shell styles a progress bar as a three pixel hairline, which is
-        # the right look and leaves nowhere to draw text: painting the count on
-        # the bar itself clipped it against the group border. The count goes in
-        # a label of its own instead.
         self.overall_progress = QProgressBar()
         self.overall_progress.setRange(0, len(CATEGORIES))
         self.overall_progress.setValue(0)
@@ -509,17 +397,10 @@ class DiagnosticsScreen(Screen):
         self.overall_count = QLabel("")
         self._tint(self.overall_count, "text_dim")
         self.overall_count.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        # Hidden until there is a count to show, so an idle screen does not
-        # reserve a line of blank space above the categories and squeeze them.
         self.overall_count.hide()
         layout.addWidget(self.overall_count)
         layout.addWidget(self.overall_progress)
 
-        # What is happening this second, in the largest text on the screen.
-        # The per-category list underneath cannot carry this: a category is one
-        # row and the inventory sat on "collecting" for two minutes, which told
-        # a worried user nothing at all. This line and the log under it are the
-        # answer to "is it stuck?", so they are sized to be read at a glance.
         self.activity_label = QLabel(IDLE_ACTIVITY)
         self.activity_label.setWordWrap(True)
         self.activity_label.setMinimumHeight(ACTIVITY_POINT_SIZE * 2)
@@ -527,8 +408,6 @@ class DiagnosticsScreen(Screen):
                    f"font-size: {ACTIVITY_POINT_SIZE}px; font-weight: 600;")
         layout.addWidget(self.activity_label)
 
-        # A running list rather than a single line, so the eye can see the run
-        # moving through folder after folder even when one file is slow.
         self.detail_log = QPlainTextEdit()
         self.detail_log.setReadOnly(True)
         self.detail_log.setMaximumBlockCount(LOG_LINES)
@@ -544,13 +423,8 @@ class DiagnosticsScreen(Screen):
 
         grid = QGridLayout()
         grid.setHorizontalSpacing(20)
-        # A status can wrap to two lines when a collector reports an error, so
-        # the rows are spaced rather than packed: at four pixels the descenders
-        # of one row met the ascenders of the next.
         grid.setVerticalSpacing(8)
         grid.setContentsMargins(0, 2, 0, 0)
-        # The names column is held at its widest label so the statuses start on
-        # one line, and the statuses take every pixel that is left.
         grid.setColumnStretch(0, 0)
         grid.setColumnStretch(1, 1)
         self.progress_rows = {}
@@ -591,9 +465,6 @@ class DiagnosticsScreen(Screen):
         filters.addStretch(1)
         layout.addLayout(filters)
 
-        # The findings are not given a scroller of their own. The whole screen
-        # scrolls, and a second scroller nested inside it traps the cards in a
-        # short window that the page scroll cannot reach past.
         self.findings_host = QWidget()
         self.findings_layout = QVBoxLayout(self.findings_host)
         self.findings_layout.setContentsMargins(0, 0, 0, 0)
@@ -604,8 +475,6 @@ class DiagnosticsScreen(Screen):
         layout.addWidget(self.findings_host, 1)
         return box
 
-    # --- theme -------------------------------------------------------------
-
     def _apply_theme(self):
         for widget in self._tinted:
             self._paint(widget, widget.property("colourToken"))
@@ -613,12 +482,6 @@ class DiagnosticsScreen(Screen):
         self._render_findings(self.analysis)
 
     def _paint_log(self):
-        """The log is repainted whole rather than tinted.
-
-        _tint only changes the foreground, and this widget needs a surface and
-        a border as well, so a theme switch would otherwise leave dark text on
-        a dark panel.
-        """
         self.detail_log.setStyleSheet(
             f"QPlainTextEdit {{"
             f" background: {self.theme.colour('surface_alt')};"
@@ -636,8 +499,6 @@ class DiagnosticsScreen(Screen):
             "dim": self.theme.colour("text_dim"),
             "accent": self.theme.colour("accent"),
         }
-
-    # --- settings ----------------------------------------------------------
 
     def _restore(self):
         settings = self.services.settings
@@ -657,12 +518,7 @@ class DiagnosticsScreen(Screen):
         settings["categories"] = {key: tick.isChecked()
                                   for key, tick in self.category_boxes.items()}
 
-    # --- lifecycle ---------------------------------------------------------
-
     def on_enter(self):
-        # Nothing is started here on purpose. Opening a screen is not consent
-        # to put a packet on the network, and this screen has nothing it could
-        # usefully ask a console anyway until the user presses Collect.
         self._connection_changed()
 
     def can_leave(self):
@@ -676,19 +532,10 @@ class DiagnosticsScreen(Screen):
     def _set_busy(self, busy):
         self.busy_changed.emit(busy)
 
-    # --- connection --------------------------------------------------------
-
     def _connection_changed(self):
         self._refresh_address()
 
     def _refresh_address(self):
-        """Repeats the address the top bar holds, and says nothing else.
-
-        In particular it never reports whether a search found anything: a
-        search that came back empty is not evidence about the address sitting
-        in the box, and rendering the two together is the bug this screen was
-        rebuilt to remove.
-        """
         host = self.connection.host
         if host:
             self.address_label.setText(f"Console address: {host}")
@@ -696,8 +543,6 @@ class DiagnosticsScreen(Screen):
             self.address_label.setText(
                 "No address yet. Type the console's address into the bar at "
                 "the top of the window.")
-
-    # --- collection --------------------------------------------------------
 
     def _refuse(self, message):
         self.summary_label.setText(message)
@@ -743,8 +588,6 @@ class DiagnosticsScreen(Screen):
         settings = self.services.settings
         destination = settings.get("output_dir") or config.desktop_dir()
         include = self.identifiers_box.isChecked()
-        # Only meaningful with the inventory, and the runner would otherwise be
-        # handed an option for a category it was not asked to collect.
         options = {"identify_isos": (self.identify_box.isChecked()
                                      and "games" in wanted)}
         http_timeout = settings.get("http_timeout")
@@ -778,9 +621,6 @@ class DiagnosticsScreen(Screen):
                     log.event("finished", zip=os.path.basename(path),
                               findings=len(analysis.findings),
                               redactions=sum(counts.values()))
-                # Delivered through progress rather than as the return value.
-                # A cancelled Task does not emit finished, and a run somebody
-                # pressed Stop on has still written a zip that is worth having.
                 control.progress(("result", path, artefacts, analysis, result))
             finally:
                 if log:
@@ -804,16 +644,12 @@ class DiagnosticsScreen(Screen):
             "Stopping. Whatever has been collected so far will still be "
             "saved.")
 
-    # --- the running commentary -------------------------------------------
-
     def _activity(self, text, token="info"):
         self.activity_label.setText(text)
         self._paint(self.activity_label, token)
 
     def _log_line(self, text):
         self.detail_log.appendPlainText(text)
-        # Pinned to the newest line. A log that has to be scrolled by hand to
-        # see what is happening now is a log nobody reads.
         bar = self.detail_log.verticalScrollBar()
         bar.setValue(bar.maximum())
 
@@ -850,8 +686,6 @@ class DiagnosticsScreen(Screen):
             self._finished(*message[1:])
 
     def _set_status(self, label, text):
-        # The token is chosen from the leading words so that "not collected -
-        # the console refused the connection" still reads as a failure.
         token = "text_dim"
         for prefix, candidate in STATUS_TOKEN.items():
             if text.startswith(prefix):
@@ -911,8 +745,6 @@ class DiagnosticsScreen(Screen):
         self.stop_button.setEnabled(False)
         self._set_busy(False)
 
-    # --- opening a saved diagnostic ---------------------------------------
-
     def _choose_file(self):
         path, _filter = QFileDialog.getOpenFileName(
             self, "Open a saved diagnostic", config.desktop_dir(),
@@ -926,12 +758,6 @@ class DiagnosticsScreen(Screen):
         self._load_zip(path)
 
     def _load_zip(self, path):
-        """Re-runs today's rules against a zip, with no console anywhere near.
-
-        The point of the artefact set being the boundary is exactly this: a set
-        loaded from a file somebody emailed is the same object a live run
-        produces, so every rule works on it without knowing which it has.
-        """
         self.open_button.setEnabled(False)
         self.status_message.emit(f"Opening {os.path.basename(path)}.")
         self._set_busy(True)
@@ -949,11 +775,7 @@ class DiagnosticsScreen(Screen):
         self.artefacts = artefacts
         self.last_zip = path
         self.show_button.setEnabled(True)
-        # Nothing was collected, so the commentary says what it is showing
-        # instead of leaving the last run's last line standing.
         self._activity(f"Opened {os.path.basename(path)}.", "text_dim")
-        # The progress column is repurposed to say what is in the file, which
-        # is the same question in a different tense.
         self.overall_progress.setRange(0, len(CATEGORIES))
         self.overall_progress.setValue(
             len([key for key in self.progress_rows
@@ -993,12 +815,7 @@ class DiagnosticsScreen(Screen):
         else:
             self.status_message.emit("Nothing has been saved yet.")
 
-    # --- findings ----------------------------------------------------------
-
     def _render_findings(self, analysis):
-        # The analysis currently on show is kept here rather than only at the
-        # call sites, because the severity filters re-render from it and a
-        # filter must not be able to lose the findings it is filtering.
         self.analysis = analysis
         _clear(self.findings_layout)
         findings = list(analysis.findings) if analysis else []
@@ -1035,8 +852,6 @@ class DiagnosticsScreen(Screen):
             self.findings_layout.addWidget(self._note(
                 "Everything found is hidden by the filters above. Tick a box "
                 "to see it.", "text_dim"))
-        # Said whether or not anything was found: "nothing stood out" means
-        # something different when three of the checks did not run.
         if analysis.broken_rules:
             self.findings_layout.addWidget(self._note(
                 f"{len(analysis.broken_rules)} check(s) could not run because "

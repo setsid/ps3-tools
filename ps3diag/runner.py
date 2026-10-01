@@ -1,11 +1,3 @@
-"""Drives the collectors and hands back a RunResult.
-
-The only orchestration rules that matter here: a category that fails is recorded
-and the run carries on, and the whole-run deadline is checked between categories
-as well as inside them. A console that has gone to sleep halfway through must
-still produce a usable zip out of the categories that finished.
-"""
-
 import time
 
 from . import VERSION
@@ -28,9 +20,6 @@ class RunResult:
         self.tool_version = VERSION
         self.file_names = []
         self.redaction_counts = {}
-        # True when the user pressed Stop. The run still produced a file and
-        # everything in it was collected, which is why this is kept apart from
-        # the per-category statuses rather than folded into them.
         self.stopped = False
 
     @property
@@ -59,22 +48,6 @@ class RunResult:
 def run(host, categories=None, include_identifiers=False, http_timeout=None,
         ftp_timeout=None, run_timeout=900.0, log=None, on_progress=None,
         http=None, ftp=None, should_stop=None, options=None):
-    """Collect everything that was asked for.
-
-    http and ftp are injectable so the test suite can drive the whole run
-    against a mock bound to 127.0.0.1 without any of this knowing the difference.
-
-    on_progress(key, title, state, payload) is called as each category starts
-    and finishes, which is what the window's per-category list is built from.
-    state is "running" or "done", and payload is the CollectorResult on "done".
-    There is a third state, "detail", which a collector emits from inside a long
-    loop; its payload is a line of text saying what is being read right now.
-    One line per category is no use on an inventory that takes minutes, and the
-    detail is what turns that dead time into something a user can watch.
-
-    options are put in front of the collectors as ctx.options. The one the
-    screen sets is identify_isos, which turns the per-image ranged reads on.
-    """
     wanted = list(categories) if categories is not None else \
         [key for key, _title, _run in CATEGORIES]
     result_set = RunResult(host, wanted, include_identifiers)
@@ -84,9 +57,6 @@ def run(host, categories=None, include_identifiers=False, http_timeout=None,
         host, ftp_timeout or DEFAULT_FTP_TIMEOUT, log=log)
     deadline = time.monotonic() + run_timeout if run_timeout else None
 
-    # Which category the collectors are inside right now. Held here rather than
-    # passed down because a collector reports what it is doing, not where in
-    # the run it is; that is this layer's business.
     current = {"key": None, "title": ""}
 
     def progress(key, title, state, payload=None):
@@ -107,8 +77,6 @@ def run(host, categories=None, include_identifiers=False, http_timeout=None,
             if key not in wanted:
                 continue
             if result_set.stopped or (should_stop and should_stop()):
-                # Skipped rather than failed: the console did nothing wrong and
-                # the user knows perfectly well why this one is not there.
                 stopped = CollectorResult(key, title)
                 stopped.status = SKIPPED
                 stopped.stopped = True
@@ -131,17 +99,12 @@ def run(host, categories=None, include_identifiers=False, http_timeout=None,
                 outcome.error = (f"The overall time limit was reached before "
                                  f"this category finished ({exc}).")
             except RunStopped:
-                # The net under the collectors that handle it themselves. One
-                # that does not keeps nothing, which is why the long ones do.
                 outcome = CollectorResult(key, title)
                 outcome.status = SKIPPED
                 outcome.stopped = True
                 outcome.note("Stopped at your request part way through this "
                              "category.")
             except Exception as exc:
-                # A collector raising is a bug in this tool, not a console
-                # problem. It is recorded as such and the run continues, because
-                # six good categories are worth more than a clean stack trace.
                 outcome = CollectorResult(key, title)
                 outcome.status = FAILED
                 outcome.error = (f"ps3-diag hit an internal error collecting "
@@ -158,8 +121,6 @@ def run(host, categories=None, include_identifiers=False, http_timeout=None,
                           artefacts=len(outcome.artefacts))
             progress(key, title, "done", outcome)
 
-            # Once the inventory knows which devices exist, the game collector
-            # should look at all of them rather than only the internal drive.
             if key == "storage" and outcome.status in ("ok", PARTIAL):
                 names = [device["device"]
                          for device in outcome.facts.get("devices", [])

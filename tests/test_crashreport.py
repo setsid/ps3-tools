@@ -1,14 +1,3 @@
-"""Crash handling. The property under test is that it cannot itself crash.
-
-Everything else here -- the traceback lands in the file, the version is in it,
-the breadcrumbs are bounded -- is ordinary. The bulk of the file is the part
-that feeds the handler things it was not designed for: an exception whose
-__str__ raises, a None where a type should be, a dialog that cannot be built,
-a folder that cannot be written to. A crash reporter that throws replaces one
-bad traceback with a worse one and loses the original, so it is tested harder
-than the thing it reports on.
-"""
-
 import contextlib
 import io
 import os
@@ -31,8 +20,6 @@ except ImportError:
     QT = False
 
 
-# Values with the shape the redactor looks for. Nothing real: an IDPS beginning
-# 0000000100 is the retail prefix and the rest is made up.
 FAKE_IDPS = "00000001007A1B2C3D4E5F6071829304"
 FAKE_MAC = "00:1F:A7:3C:9B:2E"
 
@@ -42,13 +29,6 @@ def application():
 
 
 class QuietStderr:
-    """The handler also writes the traceback to stderr, which is what a
-    developer running from a terminal wants and not what a test run wants.
-
-    Called from setUp rather than being one, because every case below defines
-    its own setUp and a mixin's would simply be shadowed.
-    """
-
     def quiet(self):
         keeper = contextlib.redirect_stderr(io.StringIO())
         keeper.__enter__()
@@ -56,12 +36,6 @@ class QuietStderr:
 
 
 def raise_and_catch(exception):
-    """A real exception with a real traceback, which format_exception needs.
-
-    BaseException rather than Exception: KeyboardInterrupt is one of the cases
-    the hook has to get right, and catching only Exception would let it out of
-    here and take the test runner with it.
-    """
     try:
         raise exception
     except BaseException:
@@ -69,9 +43,6 @@ def raise_and_catch(exception):
 
 
 class Unprintable(Exception):
-    """An exception that fights being turned into text. These exist: a message
-    built from an object whose __str__ reaches something already torn down."""
-
     def __str__(self):
         raise RuntimeError("this exception cannot be described")
 
@@ -101,7 +72,6 @@ class Breadcrumbs(unittest.TestCase):
             crashreport.note(f"action {index}")
         trail = crashreport.breadcrumbs()
         self.assertEqual(len(trail), crashreport.BREADCRUMB_LIMIT)
-        # The oldest are the ones dropped.
         self.assertNotIn("action 0", " ".join(trail))
         self.assertIn(f"action {crashreport.BREADCRUMB_LIMIT * 3 - 1}",
                       " ".join(trail))
@@ -185,7 +155,6 @@ class TheReport(unittest.TestCase):
     def test_an_exception_that_cannot_be_described_does_not_raise(self):
         text = crashreport.compose(*raise_and_catch(Unprintable()))
         self.assertIn(VERSION, text)
-        # Either the formatter coped and named it, or the fallback did.
         self.assertIn("Unprintable", text)
 
     def test_rubbish_arguments_do_not_raise(self):
@@ -194,8 +163,6 @@ class TheReport(unittest.TestCase):
 
 
 class Redaction(QuietStderr, unittest.TestCase):
-    """The same rule as the diagnostic zip, applied to the crash log."""
-
     def setUp(self):
         self.quiet()
         crashreport.clear()
@@ -240,7 +207,6 @@ class Redaction(QuietStderr, unittest.TestCase):
         self.assertIn("unreachable", body)
 
     def test_the_whole_way_through_the_handler(self):
-        # The path the user actually takes, rather than write_log by hand.
         info = raise_and_catch(ValueError(f"console at {FAKE_MAC} said no"))
         path = crashreport.handle(*info, settings={"output_dir": self.folder},
                                   dialog=False)
@@ -324,7 +290,6 @@ class TheMailtoLink(unittest.TestCase):
         parsed = urlparse(crashreport.mailto_url("/tmp/log.txt"))
         self.assertEqual(parsed.scheme, "mailto")
         self.assertEqual(unquote(parsed.path), crashreport.SUPPORT_ADDRESS)
-        # Literal, not percent-encoded: not every mail client opens the latter.
         self.assertEqual(parsed.path, crashreport.SUPPORT_ADDRESS)
 
     def test_the_subject_carries_the_version(self):
@@ -340,8 +305,6 @@ class TheMailtoLink(unittest.TestCase):
 
     def test_it_is_url_encoded(self):
         url = crashreport.mailto_url("/tmp/a log.txt")
-        # Nothing after the scheme may contain a raw space, newline, or an
-        # ampersand that was not put there as a separator.
         query = url.split("?", 1)[1]
         self.assertNotIn(" ", url)
         self.assertNotIn("\n", url)
@@ -360,8 +323,6 @@ class TheMailtoLink(unittest.TestCase):
         self.assertIn("body=", url)
 
     def test_it_names_no_host_but_the_mail_address(self):
-        # The whole module must never produce an http URL: there is a live
-        # console on this network and nothing here may reach anything.
         url = crashreport.mailto_url("/tmp/log.txt")
         self.assertNotIn("http", url.lower())
 
@@ -427,8 +388,6 @@ class TheDialog(unittest.TestCase):
         self.assertIn("could not be written", self.texts(dialog))
 
     def test_without_a_log_path_the_details_are_on_the_screen_instead(self):
-        # Nowhere to write the file is the case where the user is back to
-        # having nothing to send, so the report has to be copyable from here.
         from PySide6.QtWidgets import QPlainTextEdit
         dialog = crashreport.build_dialog(None, report="ValueError: the detail")
         self.addCleanup(dialog.deleteLater)
@@ -444,9 +403,6 @@ class TheDialog(unittest.TestCase):
         self.assertEqual(dialog.findChildren(QPlainTextEdit), [])
 
     def test_a_dialog_asked_for_from_a_worker_is_not_built_there(self):
-        """Building a QWidget off the GUI thread is fatal in Qt rather than an
-        exception, so the check that stops it happening is worth a test: the
-        failure mode it prevents cannot be caught once it has happened."""
         from PySide6.QtCore import QThread
 
         application()
@@ -470,16 +426,9 @@ class TheDialog(unittest.TestCase):
         thread.start()
         done.wait(5)
         thread.join()
-        # Posted, not built: the worker returns without a dialog of its own.
         self.assertEqual(built, [])
 
     def test_no_application_is_created_from_a_worker_thread(self):
-        """Creating a QApplication anywhere but the main thread is fatal in Qt.
-
-        Checked by asking a worker while pretending none exists: it must decline
-        rather than build one. The real case is a thread that fails during
-        start-up, before the application has been constructed.
-        """
         from PySide6.QtWidgets import QApplication
 
         application()
@@ -505,9 +454,6 @@ class TheDialog(unittest.TestCase):
 
 
 class TheHandlerNeverRaises(QuietStderr, unittest.TestCase):
-    """The point of the whole file. Every one of these would otherwise be a
-    crash inside the crash handler."""
-
     def setUp(self):
         self.quiet()
         crashreport.clear()
@@ -554,7 +500,6 @@ class TheHandlerNeverRaises(QuietStderr, unittest.TestCase):
         self.addCleanup(setattr, crashreport, "build_dialog", original)
         path = crashreport.handle(*raise_and_catch(ValueError("x")),
                                   settings=self.settings, dialog=True)
-        # The dialog failed; the file is what matters and it is still there.
         self.assertIsNotNone(path)
         self.assertTrue(os.path.isfile(path))
 
@@ -588,7 +533,6 @@ class TheHandlerNeverRaises(QuietStderr, unittest.TestCase):
         self.assertIsNotNone(self.handle(*raise_and_catch(ValueError("x"))))
 
     def test_a_stderr_that_is_gone(self):
-        # Happens under pythonw and in a frozen build with no console.
         original = sys.stderr
         sys.stderr = None
         self.addCleanup(setattr, sys, "stderr", original)
@@ -599,8 +543,6 @@ class TheHandlerNeverRaises(QuietStderr, unittest.TestCase):
 
         def reentrant(text, *args, **kwargs):
             calls.append(text)
-            # What a fault inside the handler would do if the hook were still
-            # live: come straight back round for another go.
             crashreport.handle(*raise_and_catch(ValueError("second")),
                                settings=self.settings, dialog=False)
             return None
@@ -659,8 +601,6 @@ class TheHooks(QuietStderr, unittest.TestCase):
         self.assertEqual(len(called), 1)
 
     def test_the_excepthook_survives_being_handed_rubbish(self):
-        # issubclass raises TypeError on anything that is not a class, and the
-        # hook is a public attribute anyone can call with anything.
         self.install()
         sys.excepthook("not a class", 17, None)
         self.assertEqual(len(os.listdir(self.folder)), 1)
@@ -693,13 +633,6 @@ class TheHooks(QuietStderr, unittest.TestCase):
 
     @unittest.skipUnless(QT, "PySide6 not installed")
     def test_an_exception_raised_inside_a_slot_reaches_the_hook(self):
-        """The binding's behaviour, not the API's promise, so it is checked.
-
-        PySide6 6.x catches a Python exception at the C++ boundary and hands it
-        to sys.excepthook rather than losing it. If a future version stops
-        doing that, this fails and somebody goes and installs whatever the
-        replacement is; without this test the failure would be silent.
-        """
         from PySide6.QtCore import QObject, QTimer, Signal
 
         application()
@@ -752,8 +685,6 @@ class Layering(unittest.TestCase):
         self.assertEqual(offences, [])
 
     def test_it_imports_no_network_client(self):
-        # The one rule that matters more than the rest: nothing about crash
-        # reporting may send anything anywhere.
         import ast
         path = os.path.join(ROOT, "ps3tools", "crashreport.py")
         with open(path, encoding="utf-8") as handle:

@@ -1,13 +1,3 @@
-"""The update check, with every network call injected.
-
-There is a live PS3 on this network and this module is the first part of the
-program that can talk to the internet at all, so the rule here is stricter than
-"do not hit the network by accident": no test in this file may be capable of
-hitting it. Every one of them passes its own fetcher, and setUp replaces
-urllib's opener with something that raises, so a fetcher forgotten in a future
-test fails the test rather than making a request.
-"""
-
 import json
 import os
 import tempfile
@@ -40,7 +30,6 @@ def exe_asset(name="PS3-Tools.exe", url=None, size=1234):
 
 
 def json_fetcher(payload, record=None):
-    """A fetcher that answers with one JSON document and notes it was asked."""
     def fetch(url, timeout=None):
         if record is not None:
             record.append((url, timeout))
@@ -57,8 +46,6 @@ def failing_fetcher(exception, record=None):
 
 
 class NoNetworkCase(unittest.TestCase):
-    """Makes the default code path fail loudly instead of quietly working."""
-
     def setUp(self):
         self.calls = []
 
@@ -73,8 +60,6 @@ class NoNetworkCase(unittest.TestCase):
     def _restore(self):
         urllib.request.urlopen = self._saved
 
-
-# --- versions ---------------------------------------------------------------
 
 class VersionTests(NoNetworkCase):
     def test_parses_a_plain_version(self):
@@ -118,8 +103,6 @@ class VersionTests(NoNetworkCase):
             update.compare_versions("latest", "2.0")
 
 
-# --- fetching ---------------------------------------------------------------
-
 class FetchTests(NoNetworkCase):
     def test_fetches_the_one_url_built_from_the_constant(self):
         seen = []
@@ -152,7 +135,6 @@ class FetchTests(NoNetworkCase):
         self.assertIsNone(update.fetch_release(fetcher=failing_fetcher(error)))
 
     def test_rate_limit_body_without_a_release_is_silent(self):
-        # GitHub answers a rate limit with a perfectly valid JSON document.
         body = {"message": "API rate limit exceeded", "documentation_url": "x"}
         self.assertIsNone(update.fetch_release(fetcher=json_fetcher(body)))
 
@@ -178,27 +160,10 @@ class FetchTests(NoNetworkCase):
         self.assertIn(update.VERSION, update.USER_AGENT)
 
     def test_the_release_version_is_the_one_being_shipped(self):
-        """Pins VERSION so a stray edit cannot ship as the wrong release.
-
-        A build that reports the wrong version makes the update check
-        meaningless: the reported version is the whole of what a release is
-        compared against.
-
-        Changing the release version is meant to be deliberate. When you bump
-        it, bump it here too -- that is the point of this test, not an
-        obstacle to it. It exists so a version change is always a decision
-        somebody made rather than something noticed later on a screenshot.
-        """
-        self.assertEqual(update.VERSION, "1.4.4")
-        # Plain dotted numbers, or the tag comparison silently stops working.
+        self.assertEqual(update.VERSION, "1.4.5")
         self.assertIsNotNone(update.parse_version(update.VERSION))
 
     def test_the_repository_is_confirmed_and_hard_coded(self):
-        # The repository is settled. What this guards now is that it stays a
-        # constant: if the name is ever made configurable, or read out of a
-        # server's answer, this test is the thing that should stop it. A URL
-        # taken from a reply is how a checker starts fetching somebody else's
-        # releases.
         self.assertEqual(update.REPOSITORY, "setsid/ps3-tools")
         self.assertEqual(
             update.RELEASES_URL,
@@ -210,14 +175,11 @@ class FetchTests(NoNetworkCase):
         self.assertEqual(source.count('REPOSITORY = "'), 1)
 
     def test_the_about_screen_link_comes_from_the_same_constant(self):
-        # Two places naming the repository is two places to get it wrong.
         from ps3tools.screens import about
         links = dict((name, url) for name, url in about.REPOSITORIES)
         self.assertIn(f"https://github.com/{update.REPOSITORY}",
                       links.values())
 
-
-# --- release parsing ---------------------------------------------------------
 
 class ReleaseTests(NoNetworkCase):
     def test_reads_the_fields_the_banner_needs(self):
@@ -265,8 +227,6 @@ class HashInNotesTests(NoNetworkCase):
         self.assertEqual(update.sha256_from_notes("deadbeef"), "")
 
     def test_several_hashes_and_none_named_is_refused(self):
-        # Refusing is the point: picking one at random turns "not verified"
-        # into "failed verification", which reads as an attack.
         notes = f"{self.DIGEST}\n{self.OTHER}\n"
         self.assertEqual(update.sha256_from_notes(notes), "")
 
@@ -287,8 +247,6 @@ class HashInNotesTests(NoNetworkCase):
         release = update.Release(release_payload(notes="Fixed a thing."))
         self.assertFalse(release.verifiable)
 
-
-# --- the check --------------------------------------------------------------
 
 class CheckTests(NoNetworkCase):
     def setUp(self):
@@ -313,13 +271,7 @@ class CheckTests(NoNetworkCase):
             now=1000.0))
 
     def test_older_version_says_nothing(self):
-        # Derived from VERSION rather than written out. A literal here was
-        # "older" only while the program happened to be 2.0, and silently
-        # became a newer version the moment the release number changed.
         parts = list(update.parse_version(update.VERSION))
-        # Decrement the last segment that is not already zero, and zero
-        # whatever follows it. Decrementing the first segment breaks on a 0.x
-        # release, which is exactly what this program is at the moment.
         index = max(i for i, part in enumerate(parts) if part)
         parts[index] -= 1
         parts[index + 1:] = [0] * (len(parts) - index - 1)
@@ -361,8 +313,6 @@ class CheckTests(NoNetworkCase):
                                        fetcher=self.fetcher(payload),
                                        now=1000.0))
 
-    # -- the cache
-
     def test_a_second_check_inside_a_day_does_not_ask_again(self):
         first = update.check(self.settings,
                              fetcher=self.fetcher(release_payload("v2.1")),
@@ -377,10 +327,6 @@ class CheckTests(NoNetworkCase):
         self.assertEqual(second.tag, "v2.1")
 
     def test_a_release_already_installed_is_not_believed_all_day(self):
-        # The report this exists for. A 1.2.0 build never announced 1.2.1.
-        # The cache from the day 1.2.0 was offered still held 1.2.0, every
-        # launch read it back, found it was not newer than the build asking,
-        # and said nothing without ever asking GitHub again.
         installed = update.VERSION
         self.settings[update.SETTING_CACHE] = {
             "checked": 1000.0,
@@ -394,8 +340,6 @@ class CheckTests(NoNetworkCase):
         self.assertEqual(found.tag, "v99.0")
 
     def test_a_release_still_worth_showing_is_believed_all_day(self):
-        # The other half of it. News that has not been acted on yet survives
-        # a restart without a second request.
         self.settings[update.SETTING_CACHE] = {
             "checked": 1000.0, "release": release_payload("v99.0")}
         found = update.check(
@@ -415,8 +359,6 @@ class CheckTests(NoNetworkCase):
         self.assertEqual(len(self.seen), 2)
 
     def test_a_failed_check_still_starts_the_clock(self):
-        # Otherwise a machine with no internet asks at every launch, and an
-        # address that is rate limited stays that way by being asked.
         update.check(self.settings,
                      fetcher=failing_fetcher(OSError("down"), self.seen),
                      now=1000.0)
@@ -462,14 +404,10 @@ class CheckTests(NoNetworkCase):
         self.assertEqual(len(self.seen), 2)
 
     def test_the_cache_is_json_serialisable(self):
-        # The shell writes the settings dict out as JSON, and a value that
-        # will not serialise is dropped silently at the write.
         update.check(self.settings,
                      fetcher=self.fetcher(release_payload("v2.1")),
                      now=1000.0)
         json.dumps(self.settings)
-
-    # -- the setting
 
     def test_on_by_default(self):
         self.assertTrue(update.enabled({}))
@@ -498,13 +436,8 @@ class CheckTests(NoNetworkCase):
             None, fetcher=failing_fetcher(OSError("down"))))
 
     def test_the_default_fetcher_is_never_reached_from_a_test(self):
-        # Proof that the whole thing is injectable: with no fetcher passed,
-        # the default path reaches urllib, which setUp has made raise. The
-        # check swallows it, which is also the "no network" behaviour.
         self.assertIsNone(update.check(self.settings, now=1000.0))
 
-
-# --- downloading ------------------------------------------------------------
 
 class DownloadTests(NoNetworkCase):
     PAYLOAD = b"MZ this is not really an exe"
@@ -582,8 +515,6 @@ class DownloadTests(NoNetworkCase):
         self.assertIn("no download", result.detail)
 
     def test_nothing_is_written_outside_the_chosen_folder(self):
-        # The asset name comes from GitHub, so a name with a path in it must
-        # not be able to choose where the file lands.
         release = update.Release(release_payload(
             tag="v2.1", assets=[exe_asset(name="../../evil.exe")]))
         result = update.download(release, fetcher=self.bytes_fetcher(),
@@ -602,8 +533,6 @@ class DownloadTests(NoNetworkCase):
         self.assertEqual(update.target_folder(), config.desktop_dir())
 
     def test_nothing_downloads_without_being_asked(self):
-        # check() returns a Release and never a file. The only way bytes are
-        # fetched is a call to download(), which only a button makes.
         seen = []
         release = update.check({}, fetcher=json_fetcher(
             release_payload("v2.1", assets=[exe_asset()]), seen), now=1.0)
@@ -612,17 +541,7 @@ class DownloadTests(NoNetworkCase):
         self.assertEqual(seen[0][0], update.RELEASES_URL)
 
 
-
 class WhereTheDownloadLands(unittest.TestCase):
-    """Nothing on the Desktop is ever written over.
-
-    Reported from a real Desktop: every release ships the same file name, the
-    copy already there was the program doing the downloading, Windows had it
-    locked, and the save failed as "write protected" with nothing the user
-    could do about it. Closing the program first cannot help, because the
-    program is the thing doing the writing.
-    """
-
     def setUp(self):
         self.folder = tempfile.mkdtemp(prefix="ps3-update-target-")
         self.addCleanup(shutil.rmtree, self.folder, True)
@@ -677,18 +596,6 @@ if __name__ == "__main__":
 
 
 class TheCheckRunsOnEveryLaunch(unittest.TestCase):
-    """Asked for since 1.0.1 and never actually happening.
-
-    The path from start-up to the request was there, but update.check
-    answered from its cache instead of asking. The timestamp is written even
-    when a fetch failed, so a machine that was offline once did not ask again
-    until the next day, and a machine that had already looked that day never
-    asked twice. Forcing the check at launch is what makes it fire.
-
-    The gate here is the request itself: the fetcher is counted, so the test
-    fails if start-up stops asking, however the plumbing above it is written.
-    """
-
     def fetcher(self, calls, payload=None):
         def fetch(*args, **kwargs):
             calls.append(kwargs.get("url") or (args[0] if args else "release"))
@@ -696,14 +603,12 @@ class TheCheckRunsOnEveryLaunch(unittest.TestCase):
         return fetch
 
     def test_a_cold_start_asks_github(self):
-        """No settings, no cache, nothing saved. It must still ask."""
         calls = []
         settings = {}
         update.check(settings, fetcher=self.fetcher(calls), force=True)
         self.assertEqual(len(calls), 1, "start-up did not ask")
 
     def test_it_asks_again_on_the_next_launch_the_same_day(self):
-        """The cache is what stopped this happening."""
         calls = []
         settings = {}
         fetch = self.fetcher(calls)
@@ -712,7 +617,6 @@ class TheCheckRunsOnEveryLaunch(unittest.TestCase):
         self.assertEqual(len(calls), 3)
 
     def test_a_failed_check_does_not_stop_the_next_one(self):
-        """A machine that was offline once used to stay silent for a day."""
         calls = []
         settings = {}
         update.check(settings, fetcher=self.fetcher(calls, None), force=True)
@@ -720,13 +624,6 @@ class TheCheckRunsOnEveryLaunch(unittest.TestCase):
         self.assertEqual(len(calls), 2)
 
     def test_it_asks_even_when_the_setting_is_switched_off(self):
-        """Every launch asks, whatever the setting says.
-
-        The launch path is the one caller that overrides it. Somebody running
-        an old build hears about a fix this way and no other, and the banner
-        is the whole of what it can do about it: a check that finds nothing,
-        or cannot run, says nothing.
-        """
         calls = []
         off = {update.SETTING_ENABLED: False}
         for _ in range(3):
@@ -735,9 +632,6 @@ class TheCheckRunsOnEveryLaunch(unittest.TestCase):
         self.assertEqual(len(calls), 3)
 
     def test_the_about_button_still_respects_the_setting(self):
-        """A button that quietly does what the checkbox turned off is a lie
-        about the checkbox. The launch path is the exception, and it is the
-        only one."""
         calls = []
         off = {update.SETTING_ENABLED: False}
         update.check(off, fetcher=self.fetcher(calls), force=True)
@@ -750,15 +644,12 @@ class TheCheckRunsOnEveryLaunch(unittest.TestCase):
         self.assertIn("whatever_the_setting=True", source)
 
     def test_start_up_forces_it(self):
-        """The launch path itself, read from the source, so the two cannot
-        drift apart from each other."""
         import inspect
         from ps3tools.shell import app as shell_app
         source = inspect.getsource(shell_app.MainWindow.start_launch)
         self.assertIn("force=True", source)
 
     def test_nothing_about_it_can_raise_into_start_up(self):
-        """No network, no banner, no error, and start-up carries on."""
         def explode(*args, **kwargs):
             raise OSError("no network")
         self.assertIsNone(update.check({}, fetcher=explode, force=True))

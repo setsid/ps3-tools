@@ -1,21 +1,3 @@
-"""The Modern Warfare 2 stats fix: the signature, the checks and the cave.
-
-Two kinds of test, and the second is the one that counts.
-
-Most of what is here runs against an image built in this file. The fix finds
-its hook by signature rather than by an address, so a test that only fed it a
-copy of the game would be testing one build; this builds an image with the
-landmarks where it wants them and then moves them, which is the thing that has
-to keep working.
-
-The rest runs against the real files when they are on the machine, and against
-the build this fix was taken from. That is the gate: the instruction written
-at the hook, the forty four bytes of the cave, and the program header change
-all have to come out byte for byte the same as the build somebody has actually
-played. A test asserting this program's output against this program's own
-reader would prove nothing.
-"""
-
 import hashlib
 import os
 import struct
@@ -34,33 +16,25 @@ from ps3tools.patching import flow                         # noqa: E402
 mw2 = patchstate.patcher_module("mw2")
 
 
-# --- an image with the landmarks where this file wants them ----------------
-
 BASE = 0x10000
-#: Big enough to hold the cave and the identity cache pointer, both of which
-#: are at fixed addresses in this fix. Zeros except where a test puts
-#: something, which is also what the real file holds around the cave.
 SIZE = 0x720000
-CODE_FILESZ = 0x6DA960          # as the stock build ships it
+CODE_FILESZ = 0x6DA960
 DATA_OFFSET = 0x6E0000
 DATA_VADDR = 0x6F0000
 DATA_FILESZ = 0x40000
 NOP = 0x60000000
 
-#: Where the test puts the hook. Deliberately not the address the real build
-#: has it at: nothing in the fix knows this number.
 HOOK = 0x00123456 & ~3
 
 
 def build_image(hook=HOOK, anchors=1, cache=None, displaced=None,
                 continuation=None, code_filesz=CODE_FILESZ):
-    """An ELF carrying what the fix looks for, with everything adjustable."""
     data = bytearray(SIZE)
     data[0:16] = b"\x7fELF\x02\x02\x01" + b"\x00" * 9
     struct.pack_into(">HHI", data, 0x10, 2, 0x15, 1)
-    struct.pack_into(">Q", data, 0x18, DATA_VADDR + 0xA960)   # e_entry
-    struct.pack_into(">Q", data, 0x20, 0x40)                  # e_phoff
-    struct.pack_into(">HHH", data, 0x36, 0x38, 2, 0x38)       # entsize, phnum
+    struct.pack_into(">Q", data, 0x18, DATA_VADDR + 0xA960)
+    struct.pack_into(">Q", data, 0x20, 0x40)
+    struct.pack_into(">HHH", data, 0x36, 0x38, 2, 0x38)
 
     def header(index, flags, offset, vaddr, filesz):
         base = 0x40 + index * 0x38
@@ -72,9 +46,6 @@ def build_image(hook=HOOK, anchors=1, cache=None, displaced=None,
     header(1, 0x600006, DATA_OFFSET, DATA_VADDR, DATA_FILESZ)
 
     for index in range(anchors):
-        # Every copy of the anchor, at file offsets: the addresses in this
-        # file are virtual and the bytes go in at offsets, which is the one
-        # mistake in this exercise that produces a plausible looking image.
         at = (hook - BASE - len(mw2.ANCHOR)) + index * 0x400
         data[at:at + len(mw2.ANCHOR)] = mw2.ANCHOR
         site = at + len(mw2.ANCHOR)
@@ -101,8 +72,6 @@ def headers(data):
 
 
 class TheSignature(unittest.TestCase):
-    """Finding the hook, wherever the build happens to have put it."""
-
     def test_the_hook_is_found_by_its_signature_and_not_by_an_address(self):
         for hook in (0x00123454, 0x00200000, 0x0040FFF0):
             with self.subTest(hook=hook):
@@ -112,11 +81,7 @@ class TheSignature(unittest.TestCase):
                 self.assertEqual(state, mw2.STOCK)
 
     def test_the_anchor_alone_is_not_the_signature(self):
-        """It appears four times in the real image, so the instruction after
-        the site is what tells the copies apart."""
         data = build_image(anchors=3)
-        # Only the first copy carries the continuation this build's parser
-        # has, because build_image writes it for every copy; blank the others.
         out = bytearray(data)
         for index in (1, 2):
             at = HOOK - BASE + index * 0x400 + 4
@@ -145,8 +110,6 @@ class TheSignature(unittest.TestCase):
 
 
 class TheChecks(unittest.TestCase):
-    """The three facts, each refused by name."""
-
     def test_a_stock_build_passes_all_three(self):
         facts = mw2.check(build_image())
         self.assertEqual(facts["hook"], HOOK)
@@ -173,9 +136,6 @@ class TheChecks(unittest.TestCase):
 
 
 class TheCave(unittest.TestCase):
-    """The code itself, against the bytes it was taken from."""
-
-    #: The cave in the build this fix came from, at its own addresses.
     REFERENCE = bytes.fromhex(
         "80010098e90100b02c2800004182001c3d600073816bbacc"
         "f90b00087c2004ac39400001994b00044bd172cc")
@@ -205,13 +165,12 @@ class TheCave(unittest.TestCase):
         self.assertEqual((high << 16) + low, 0x00812345 & ~3)
 
     def test_the_valid_flag_is_written_after_the_identity(self):
-        """The fast path must not see a valid flag over half an identity."""
         words = mw2.cave_words(0x00200000, 0x006EC100)
         identity = next(index for index, word in enumerate(words)
-                        if word >> 26 == 62)          # std
-        barrier = words.index(0x7C2004AC)             # lwsync
+                        if word >> 26 == 62)
+        barrier = words.index(0x7C2004AC)
         flag = next(index for index, word in enumerate(words)
-                    if word >> 26 == 38)              # stb
+                    if word >> 26 == 38)
         self.assertLess(identity, barrier)
         self.assertLess(barrier, flag)
 
@@ -227,8 +186,6 @@ class TheCave(unittest.TestCase):
 
 
 class TheExecutableCoverage(unittest.TestCase):
-    """The cave has to be in the part of the file the console loads as code."""
-
     def test_a_stock_shaped_image_does_not_reach_the_cave(self):
         covered, index, filesz, wanted = mw2.coverage(build_image())
         self.assertFalse(covered)
@@ -243,8 +200,6 @@ class TheExecutableCoverage(unittest.TestCase):
         self.assertEqual(what["filesz_now"], DATA_OFFSET)
         filesz, memsz = headers(patched)[0][3], headers(patched)[0][4]
         self.assertEqual(filesz, DATA_OFFSET)
-        # Both together: a segment that maps less than it holds would put the
-        # cave in the file and not in memory.
         self.assertEqual(memsz, DATA_OFFSET)
 
     def test_a_segment_that_already_covers_the_cave_is_left_alone(self):
@@ -284,8 +239,6 @@ class TheRoundTrip(unittest.TestCase):
                 runs[-1][1] = index + 1
             else:
                 runs.append([index, index + 1])
-        # The two program header size fields, the hook, and the cave. Three
-        # places and no others.
         self.assertTrue(all(start >= 0x40 and end <= 0x78
                             or start == HOOK - BASE
                             or mw2.CAVE - BASE <= start
@@ -325,8 +278,6 @@ class TheRoundTrip(unittest.TestCase):
 
 
 class TheWiring(unittest.TestCase):
-    """The rest of the program knowing about this fix at all."""
-
     def test_the_title_table_carries_the_game(self):
         config = titles.config_for("BLES00683")
         self.assertEqual(config["key"], "mw2")
@@ -347,13 +298,10 @@ class TheWiring(unittest.TestCase):
             self.assertEqual(titles.config_for(title_id)["key"], "mw2")
 
     def test_nothing_claims_this_program_has_seen_it_work(self):
-        """Somebody else's build has been played. This one has not."""
         self.assertEqual(titles.TITLES["mw2"]["skus"], {})
         self.assertFalse(titles.is_verified("BLES00683"))
 
     def test_a_folder_of_this_name_is_a_candidate_for_both_titles(self):
-        """Modern Warfare 2 and 3 both ship a default_mp.self, so the name
-        alone settles nothing and the title ID has to."""
         found = titles.keys_for_files(["default_mp.self", "default.self"])
         self.assertIn("mw2", found)
         self.assertIn("mw3", found)
@@ -379,24 +327,7 @@ class TheWiring(unittest.TestCase):
 
 
 class TheApplyPath(unittest.TestCase):
-    """What Apply actually runs, which is not what the rest of this file runs.
-
-    Everything above calls the fix directly. Apply goes through
-    flow._build_all: decrypt, apply the fix, sign, decrypt the result again
-    and check it. That path looks several things up by title key, and one of
-    them was a plain subscript into a table with no entry for this game, so a
-    console with a real install got "KeyError: 'mw2'" after a scan that had
-    gone perfectly. Nothing in the suite ran that path for this title.
-    """
-
     class Tool:
-        """A signer that keeps the bytes and none of the cryptography.
-
-        The container is a prefix and the ELF. That is enough for this: what
-        is being tested is the flow around signing, and keysmith's own round
-        trips are what test the signing.
-        """
-
         PREFIX = b"SELF"
         key_revision = None
 
@@ -433,9 +364,6 @@ class TheApplyPath(unittest.TestCase):
         def entry_for(self, name):
             return {"path": self.paths[name]}
 
-    #: What the scan reads off a real file, enough for the checks the build
-    #: path makes. The carried fields are what a rebuilt file has to come
-    #: back with unchanged.
     INFO = {"content_id": "EP0002-BLES00683_00-IW4PATCH0000000",
             "self_type": "APP", "app_type": "NPDRM", "licence_type": "free",
             "auth_id": "1010000001000003", "vendor_id": "01000002",
@@ -479,23 +407,17 @@ class TheApplyPath(unittest.TestCase):
         self.assertEqual(body, mw2.apply(build_image())[0])
 
     def test_the_file_is_signed_under_the_name_it_will_have(self):
-        """The CID_FN hash binds the content ID to the file name, so a file
-        signed under the wrong one is valid and will not load."""
         self.build()
         self.assertEqual([name for _profile, name, _grown
                           in self.tool.signed], [self.item.name])
 
     def test_the_signer_is_told_this_fix_extends_a_segment(self):
-        """Without it the rebuild refuses the file, because a segment that
-        moved is a fault under the other three fixes."""
         self.assertTrue(mw2.EXTENDS_SEGMENT)
         self.build()
         self.assertEqual([grown for _profile, _name, grown
                           in self.tool.signed], [True])
 
     def test_a_fix_that_says_nothing_gets_the_strict_answer(self):
-        """The declaration travels with the fix, so a fix with none is
-        signed the way the three that patch in place are."""
         class Quiet:
             STOCK = mw2.STOCK
             PATCHED = mw2.PATCHED
@@ -515,7 +437,6 @@ class TheApplyPath(unittest.TestCase):
                           in self.tool.signed], [False])
 
     def test_a_file_that_comes_back_wrong_stops_the_run(self):
-        """The check that the rebuilt file decrypts to what went into it."""
         def wrong(source, destination, klicensee=None):
             return b"not what went in"
 
@@ -535,18 +456,11 @@ class TheApplyPath(unittest.TestCase):
         self.assertIn("does not decrypt back", str(caught.exception))
 
     def test_a_carried_field_that_changed_stops_the_run(self):
-        """The content ID is one of the five that have to come back the same.
-
-        A file signed with the wrong one of those is perfectly valid and will
-        not load, which is the failure that looks like nothing at all.
-        """
         self.tool.fields["content_id"] = "EP0002-BLES99999_00-SOMETHINGELSE00"
         with self.assertRaises(flow.PatchFailed) as caught:
             self.build()
         self.assertIn("different", str(caught.exception))
 
-
-# --- the real files --------------------------------------------------------
 
 HOME = sce_corpus.HOME
 STOCK_SELF = os.path.join(HOME, "mw2-BLES00683", "stock", "default_mp.self")
@@ -555,12 +469,9 @@ REFERENCE = os.path.join(HOME, "IW4-Binaries", "release", "bles00683", "cfw",
 SECOND_REGION = os.path.join(HOME, "IW4-Binaries", "release", "blus30377",
                              "cfw", "default_mp.self")
 
-#: The decrypted multiplayer ELF of title update 1.14.
 STOCK_SHA256 = ("a2e79a8498dd63bebbf899eb04cc5928574fd229"
                 "df52c082a8f01184906237a6")
 
-#: Where the reference build has the hook and the cave. Recorded so that this
-#: file says what was measured, and never used to find anything.
 REFERENCE_HOOK = 0x004033F0
 REFERENCE_CAVE = 0x006EC100
 
@@ -571,12 +482,6 @@ def decrypted(path):
 
 
 class TheRealBuild(unittest.TestCase):
-    """The gate: this program's output against the build it came from.
-
-    Skipped where the files are not on the machine, which is every checkout
-    but the one they were developed on.
-    """
-
     @classmethod
     def setUpClass(cls):
         for path in (STOCK_SELF, REFERENCE):
@@ -628,8 +533,6 @@ class TheRealBuild(unittest.TestCase):
                          headers(self.reference)[0][4])
 
     def test_the_reference_build_reads_as_already_patched(self):
-        """It carries a great deal this program did not write, and the state
-        this program reports is still the right one."""
         offset, state = mw2.find_site(self.reference)
         self.assertEqual(offset, REFERENCE_HOOK - BASE)
         self.assertEqual(state, mw2.PATCHED)
@@ -649,16 +552,6 @@ class TheRealBuild(unittest.TestCase):
                          self.stock[cave:cave + mw2.CAVE_BYTES])
 
     def test_the_patched_file_signs_and_comes_back_exactly(self):
-        """The whole thing, both firmwares, against the real container.
-
-        This is the part the suite was not doing when Apply refused on a
-        console: the fix extends a segment, and signing checks the ELF
-        against the shape the original had. The check was right to fire, and
-        the answer is not only to expect the extension but to carry it: the
-        payload has to be sliced with the ELF's own headers, and the copy of
-        those headers the SELF keeps in its own header has to be the grown
-        one, or the console maps the old length and none of the cave.
-        """
         from ps3tools import keysmith
         from ps3tools.patching.signer import Signer
         import tempfile
@@ -685,17 +578,12 @@ class TheRealBuild(unittest.TestCase):
                                      headers(self.patched)[0][4])
 
     def test_the_signed_header_says_what_the_reference_build_s_says(self):
-        """His shipped container carries the grown segment too, in both
-        firmwares. A file that said the old length would load the old
-        length."""
         from ps3tools import keysmith
         theirs = keysmith.read(REFERENCE)
         self.assertEqual(theirs.program_headers[0].filesz, 0x006E0000)
         self.assertEqual(theirs.program_headers[0].memsz, 0x006E0000)
 
     def test_signing_without_the_declaration_refuses(self):
-        """The check stays exactly as strict for everything that has not
-        said it moved a segment."""
         from ps3tools import keysmith
         from ps3tools.keysmith.errors import SigningFailed
         import tempfile
@@ -711,7 +599,6 @@ class TheRealBuild(unittest.TestCase):
         self.assertIn("6DA960", message.upper())
 
     def test_the_second_region_decrypts_to_the_same_image(self):
-        """Which is what says region alone changes nothing on this update."""
         if not os.path.isfile(SECOND_REGION):
             self.skipTest(f"{SECOND_REGION} is not on this machine")
         other = decrypted(SECOND_REGION)

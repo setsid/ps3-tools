@@ -1,5 +1,3 @@
-"""Rules about the console itself: its plug-ins, its firmware and its heat."""
-
 import re
 
 from ..findings import Finding
@@ -7,21 +5,12 @@ from .engine import rule
 from .inference import (counted, is_are, is_iso_name,
                         startup_plugins, title_rows)
 
-# Above this the console is too hot to be healthy. The PS3 shuts itself down
-# somewhere in the eighties, so 80 C is the point at which a session is about
-# to be interrupted, and 85 C is close enough to call it a fault.
 HOT_C = 80.0
 VERY_HOT_C = 85.0
 
-# Substrings of the plug-in path. Both managers ship under several names and
-# all of them contain one of these.
 WEBMAN_MARKERS = ("webftp_server", "webman")
 MULTIMAN_MARKERS = ("multiman", "mmcm")
 
-# Deliberately narrow. It must not match boot_plugins_nocobra.txt, which is a
-# filename and says nothing about how the console booted, and the gap it allows
-# between the two words holds no letters or digits so that a version number
-# cannot sit in it.
 TAG = re.compile(r"<[^>]*>")
 COBRA_OFF = re.compile(r"(?i)\bnon-?cobra\b|\bcobra\b[^a-z0-9\n]{0,12}"
                        r"(off|disabled)\b")
@@ -29,7 +18,6 @@ COBRA_OFF = re.compile(r"(?i)\bnon-?cobra\b|\bcobra\b[^a-z0-9\n]{0,12}"
 
 @rule("manager-plugin-conflict", category="plugins")
 def manager_plugin_conflict(artefact_set):
-    """Two game managers both set to load at start-up."""
     if not artefact_set.collected("plugins"):
         return None
     enabled = [plugin for plugin in startup_plugins(artefact_set)
@@ -66,12 +54,6 @@ def _matching(plugins, markers):
 
 @rule("cobra-disabled-with-isos", category="system")
 def cobra_disabled_with_isos(artefact_set):
-    """ISO games on a console that shows no sign of Cobra.
-
-    Absence of a fact is not the same as a fact being false, so this only
-    speaks when the system page clearly parsed: if the firmware and webMAN
-    version came through and Cobra did not, the silence means something.
-    """
     if not (artefact_set.collected("system")
             and artefact_set.collected("games")):
         return None
@@ -81,14 +63,6 @@ def cobra_disabled_with_isos(artefact_set):
 
     isos = [entry for entry in title_rows(artefact_set)
             if entry.get("kind") == "file" and is_iso_name(entry.get("name"))]
-    # HEN consoles were being sent away to have custom firmware with Cobra
-    # fitted over games that were already starting: webMAN mounts PS3 ISOs
-    # without Cobra on HEN, so the .iso files this was counting were fine.
-    # PS2 images are the one kind that genuinely will not start without
-    # Cobra whatever the firmware, so on HEN the finding speaks only for
-    # those. Anything other than a reported "hen" keeps the old behaviour,
-    # including a console that did not say what it runs, because a guess
-    # either way is worse than the warning people already know how to read.
     if _firmware_kind(facts) == "hen":
         isos = [entry for entry in isos if _is_ps2_iso(entry)]
     if not isos:
@@ -142,25 +116,15 @@ def cobra_disabled_with_isos(artefact_set):
 
 
 def _firmware_kind(facts):
-    """"cfw", "hen", "ofw", or "" when the console did not say.
-
-    Older artefact sets predate the fact altogether and land on "" here,
-    which reads the same as a console that stayed silent about it.
-    """
     return str(facts.get("firmware_kind") or "").strip().lower()
 
 
 def _is_ps2_iso(entry):
-    """PS2ISO is where webMAN itself decides an image is a PS2 game, so it
-    is the only place a PS2 image can be sitting and be playable."""
     return str(entry.get("folder") or "").upper() == "PS2ISO"
 
 
 def _cobra_switched_off(artefact_set):
-    """The words on the console's own page saying Cobra is off, or None."""
     for name in artefact_set.names("system/*"):
-        # Tags out first: "<b>Cobra:</b> OFF" is two words with markup between
-        # them, and the markup is not part of what the page says.
         plain = TAG.sub(" ", artefact_set.text(name) or "")
         match = COBRA_OFF.search(plain)
         if match:
@@ -170,7 +134,6 @@ def _cobra_switched_off(artefact_set):
 
 @rule("temperature-high", category="system")
 def temperature_high(artefact_set):
-    """Either chip above 80 C while the diagnostic was running."""
     if not artefact_set.collected("system"):
         return None
     facts = artefact_set.facts("system")

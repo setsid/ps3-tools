@@ -1,28 +1,15 @@
-"""Rules about the game files: where they are filed and whether they are whole.
-
-All of these read the games inventory and nothing else, so all of them begin by
-asking whether the inventory was collected. A console where FTP was refused
-produces an empty inventory, and "no games found" there would be a lie.
-"""
-
 from ..findings import Finding
 from .engine import rule
 from .inference import (GAME_FOLDER_NAMES, counted, describe_device,
                         human_bytes, is_are, size_of, split_part, title_rows)
 
-# A PS3 disc game smaller than this is not a game. The smallest retail PS3
-# discs are a few hundred megabytes, so 100 MB is below anything real and well
-# above the few kilobytes a half-finished copy leaves behind.
 MIN_PLAUSIBLE_PS3_ISO_BYTES = 100 * 1024 ** 2
 
-# Folders whose contents are meant to be disc images. GAMES and PKG are not
-# here: a directory inside those is normal.
 ISO_FOLDERS = ("PS3ISO", "PS2ISO", "PSXISO", "PSPISO", "BDISO", "DVDISO")
 
 
 @rule("iso-folders-nested", category="games")
 def iso_folders_nested(artefact_set):
-    """A folder webMAN scans, sitting inside another folder webMAN scans."""
     if not artefact_set.collected("games"):
         return None
     findings = []
@@ -53,7 +40,6 @@ def iso_folders_nested(artefact_set):
 
 @rule("split-iso-missing-part", category="games")
 def split_iso_missing_part(artefact_set):
-    """A .iso.0 / .iso.1 set with a gap in the numbering."""
     if not artefact_set.collected("games"):
         return None
 
@@ -74,9 +60,6 @@ def split_iso_missing_part(artefact_set):
     findings = []
     for record in sets.values():
         indices = record["indices"]
-        # The highest part present says how many there should be. A set that
-        # stops early looks complete from here and is left alone rather than
-        # guessed at.
         missing = [index for index in range(max(indices) + 1)
                    if index not in indices]
         if not missing:
@@ -111,7 +94,6 @@ def _join(names):
 
 @rule("iso-zero-bytes", category="games")
 def iso_zero_bytes(artefact_set):
-    """Disc images of no size at all: a copy that never really happened."""
     if not artefact_set.collected("games"):
         return None
     empty = [entry for entry in _iso_files(artefact_set)
@@ -142,7 +124,6 @@ def iso_zero_bytes(artefact_set):
 
 @rule("iso-too-small", category="games")
 def iso_too_small(artefact_set):
-    """A PS3 disc image far too small to be a whole game."""
     if not artefact_set.collected("games"):
         return None
     suspect = []
@@ -150,10 +131,10 @@ def iso_too_small(artefact_set):
         if str(entry.get("folder") or "").upper() != "PS3ISO":
             continue
         if split_part(entry.get("name")):
-            continue  # the last part of a split set is legitimately small
+            continue
         size = size_of(entry)
         if size is None or size == 0:
-            continue  # empty files are the other rule's business
+            continue
         if size < MIN_PLAUSIBLE_PS3_ISO_BYTES:
             suspect.append(entry)
     if not suspect:
@@ -180,7 +161,6 @@ def iso_too_small(artefact_set):
 
 
 def _iso_files(artefact_set):
-    """Files sitting in one of the folders meant to hold disc images."""
     return [entry for entry in title_rows(artefact_set)
             if entry.get("kind") == "file"
             and str(entry.get("folder") or "").upper() in ISO_FOLDERS]

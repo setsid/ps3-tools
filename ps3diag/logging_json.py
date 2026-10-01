@@ -1,22 +1,8 @@
-"""One JSON object per line, written beside the zip.
-
-Deliberately dumb: no handlers, no configuration, no logging module. A helper
-reading this file wants a plain record of what was asked for and what came
-back, and the logging module's own formatting would only get in the way.
-
-Bodies never reach here. Only the shape of a response is logged (status, byte
-count, content type), so the log can be pasted into a forum post without
-anything being redacted out of it first.
-"""
-
 import json
 import os
 import threading
 import time
 
-# Anything whose name hints at an identifier is dropped rather than redacted.
-# A log is the one file nobody re-reads before pasting, so it holds no
-# candidates for redaction at all.
 BANNED_KEYS = ("idps", "psid", "mac", "account", "email", "user", "pass",
                "online_id", "nickname", "token")
 

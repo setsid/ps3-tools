@@ -1,20 +1,6 @@
-"""A description of a SELF, laid out the way scetool lays it out.
-
-Matching scetool's formatting exactly is not vanity. It is what lets the two be
-compared by running both and diffing, which is the only way to be sure this
-reads a field the same way rather than merely plausibly. The tests do exactly
-that against the real binary.
-
-Everything goes to stdout. scetool writes its whole report to stderr, so a
-caller that captured stdout got nothing and concluded it had failed.
-"""
-
 from .structs import (CONTROL_DIGEST, CONTROL_FLAGS, CONTROL_NPDRM,
                       NpdrmInfo)
 
-# Known authentication IDs. Anything else is printed as its raw value, because
-# inventing a name for an ID this has not seen would be a guess in a report
-# somebody is using to decide what to sign.
 AUTH_IDS = {
     0x1010000001000003: "retail game/update",
     0x1070000452000001: "retail npdrm",
@@ -46,7 +32,6 @@ SHDR_TYPES = {
     17: "GROUP", 18: "SYMTAB_SHNDX",
 }
 
-# Capability flag bits, in the order scetool prints them.
 CAPABILITY_FLAGS = [
     (0x01, "0x01"), (0x02, "0x02"), (0x04, "0x04"), (0x08, "REFTOOL"),
     (0x10, "DEBUG"), (0x20, "RETAIL"), (0x40, "SYSDBG"),
@@ -54,7 +39,6 @@ CAPABILITY_FLAGS = [
 
 
 def _bytes_line(raw, per_line=16, indent=""):
-    """Bytes as scetool prints them: two hex digits, a space after each."""
     lines = []
     for at in range(0, len(raw), per_line):
         chunk = raw[at:at + per_line]
@@ -72,13 +56,6 @@ def _true(flag):
 
 
 def _phdr_flags(flags):
-    """PPU, SPU and RSX permission triples, exactly as scetool renders them.
-
-    The three sets of bits are not adjacent. PPU sits at the bottom, SPU at
-    bit 20 and RSX at bit 24, which was read off the real headers rather than
-    assumed: segment 4 of the Black Ops 1 multiplayer binary carries
-    0x06600006 and scetool renders it -WR -WR -WR, which pins all three.
-    """
     out = []
     for shift in (0, 20, 24):
         bits = (flags >> shift) & 0x7
@@ -182,8 +159,6 @@ def app_info_lines(self_file):
         " Vendor-ID " + ("[%s]" % vendor if vendor
                          else "0x%08X" % info.vendor_id),
         " SELF-Type " + ("[%s]" % kind if kind else "0x%08X" % info.self_type),
-        # The version is a 64-bit field whose printed parts are the third and
-        # fourth bytes: 0x0001000000000000 shows as 01.00.
         " Version   %02X.%02X" % ((info.version >> 48) & 0xFF,
                                   (info.version >> 40) & 0xFF),
     ]
@@ -233,10 +208,6 @@ def control_info_lines(self_file):
                          % (firmware, firmware // 10000,
                             (firmware % 10000) // 100))
         elif block.info_type == CONTROL_NPDRM and not any(block.payload):
-            # A block of zeros is what a fake-signed release built by
-            # TrueAncestor carries, and it is the reason such a file answers
-            # 8001000F on a console that checks licences. Worth saying plainly
-            # in the report rather than raising over the missing magic.
             lines.append(" Magic        0x00000000 [MISSING]")
             lines.append(" The NPDRM block is present but entirely zero. A "
                          "console that checks")
@@ -265,11 +236,6 @@ def control_info_lines(self_file):
 
 
 def optional_header_lines(metadata):
-    """The optional headers that follow the SCE file keys.
-
-    Only the capability flags header appears in anything this has been shown.
-    Anything else is reported by type and size and its payload left alone.
-    """
     lines = []
     blob = metadata.optional
     at = 0
@@ -359,7 +325,6 @@ def elf_lines(self_file):
 
 
 def describe(self_file, metadata=None):
-    """Every line of the report, in scetool's order."""
     lines = sce_header_lines(self_file)
     if metadata is not None:
         lines += metadata_lines(self_file, metadata)

@@ -1,5 +1,3 @@
-"""Redaction tests. The stability property is the one that matters."""
-
 from support import FixtureCase, fixture
 from ps3diag import redaction
 

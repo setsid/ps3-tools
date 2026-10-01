@@ -1,31 +1,3 @@
-"""The transfer games card: images onto the console, and everything said out loud.
-
-Four things are load bearing here and all four are tested rather than assumed,
-because all four are failures that happened on a real console with webMAN's own
-copy and cost an evening each.
-
-The platform comes out of the image and never off the filename. There is a
-fixture whose name says PS3ISO and whose bytes are a PS2 disc, and it must end
-up in PS2ISO.
-
-The ampersand. A file called "Gran Turismo 5 & Prologue, Collector's Edition
-[BCES00569] (Europe).iso" was skipped silently by the real thing. Here it gets
-a name that is shown to the user before anything starts.
-
-Resume. A transfer that dies at 90% of a 36 GB file has to carry on rather
-than start again, and cancelling mid-file has to leave something the next run
-recognises as a partial rather than as a finished game. That is exercised
-against the FTP mock as well as against a fake, so REST before STOR is proven
-against something that speaks the protocol.
-
-And nothing here touches the network. Every client is injected, and the last
-class in this file replaces the real ones with something that raises the
-moment it is constructed and then runs the whole flow through the screen. This
-is the third time in this project that a new feature has quietly made a dead
-code path live inside the suite and pointed it at a real address on this
-network; a seam alone has not been enough before.
-"""
-
 import ftplib
 import os
 import shutil
@@ -78,18 +50,10 @@ class StubTheme(Theme):
 
 
 class NetworkAttempted(BaseException):
-    """Deliberately not an Exception.
-
-    The worker wraps every Exception into a message for the user, which is
-    right for a console that has been switched off and wrong for this: an
-    assertion that should have been unreachable must not be catchable by the
-    code it is watching.
-    """
+    pass
 
 
 class ExplodingClient:
-    """Raises before it exists. Stands where the real FTP clients stand."""
-
     def __init__(self, *args, **kwargs):
         raise NetworkAttempted(
             "a real network client was constructed; nothing in this suite may "
@@ -97,12 +61,6 @@ class ExplodingClient:
 
 
 def listing_text(entries):
-    """A Unix LIST as webMANftpd sends one. (name, size) or (name, size, dir).
-
-    Every real listing starts with "." and "..", so every listing here does
-    too. They were missing, and the screen counted them: somebody with a
-    handful of games was told there were 30 items on their console.
-    """
     lines = ["drwxrwxrwx   1 root  root             0 Jan  1 00:00 .",
              "drwxrwxrwx   1 root  root             0 Jan  1 00:00 .."]
     for entry in entries:
@@ -115,16 +73,12 @@ def listing_text(entries):
 
 
 class FakeLister:
-    """Stands in for transport.FtpLister. Reads a dict; opens no socket."""
-
     def __init__(self, listings=None):
         self.listings = dict(listings or {})
         self.asked = []
 
     def list_dir(self, path):
         self.asked.append(path)
-        # A real server answers the same whether or not the path ends in a
-        # slash, so the fake does too. The callers of this differed on it.
         key = path if path in self.listings else path.rstrip("/")
         if key not in self.listings:
             raise ftplib.error_perm("550 no such directory")
@@ -141,14 +95,6 @@ class FakeLister:
 
 
 class WriterBackedLister(FakeLister):
-    """A lister that reports whatever the writer actually holds.
-
-    The screen lists the console again after a run and again when the button
-    is pressed, and a fake that kept answering with what was there beforehand
-    would make those reads prove the opposite of what just happened. This one
-    is the same console the writer wrote to.
-    """
-
     def __init__(self, writer, folders=(PS3_DIR, PS2_DIR)):
         FakeLister.__init__(self)
         self.writer = writer
@@ -165,30 +111,15 @@ class WriterBackedLister(FakeLister):
 
 
 class ConsoleGone(Exception):
-    """The console stopped answering partway through."""
+    pass
 
 
 class UnreachableLister(FakeLister):
-    """A console that has stopped answering, from the moment it is opened.
-
-    console_games() treats a folder it cannot list as a folder it knows
-    nothing about, which is right for a console with no PSPISO. A console that
-    has gone is a different thing, so this fails where that one does: at the
-    connection.
-    """
-
     def __enter__(self):
         raise ConsoleGone("the console stopped answering")
 
 
 class FakeWriter:
-    """Stands in for FtpWriter, with a real resume and a real stop check.
-
-    Chunked deliberately: cancelling between files would pass a test that the
-    requirement fails, so the fake has to stop where the real one stops, which
-    is between blocks.
-    """
-
     def __init__(self, files=None, folders=(PS3_DIR, PS2_DIR), chunk=4096,
                  fail_after=None, refuse_listing=(), refuse_mkd=False):
         self.files = dict(files or {})
@@ -201,8 +132,6 @@ class FakeWriter:
         self.listed = []
         self.stores = []
         self.closed = False
-
-    # -- reading
 
     def list_dir(self, path):
         self.listed.append(path)
@@ -223,8 +152,6 @@ class FakeWriter:
             raise ftplib.error_perm("550 refused")
         self.folders.add(path)
         return path
-
-    # -- writing
 
     def store_resumable(self, source, path, on_block=None,
                         should_continue=None, resume_from=None,
@@ -282,13 +209,8 @@ class ImageCase(unittest.TestCase):
 
     @staticmethod
     def size(path):
-        """The real size. The fixture builder has a floor of its own, so a
-        test that assumed its pad_to was the answer would be asserting against
-        a number that is not the file's."""
         return os.path.getsize(path)
 
-
-# --- the name it will have ---------------------------------------------------
 
 class NamingTheFile(unittest.TestCase):
     def test_the_ampersand_that_broke_the_real_transfer_is_removed(self):
@@ -310,7 +232,6 @@ class NamingTheFile(unittest.TestCase):
         name = transfer.remote_name(long_name)
         self.assertLessEqual(len(name), transfer.MAX_STEM + len(".iso"))
         self.assertFalse(name.startswith(" "))
-        # Cut between words, not through one.
         self.assertTrue(long_name.startswith(os.path.splitext(name)[0]))
 
     def test_the_extension_survives_and_is_lower_case(self):
@@ -340,8 +261,6 @@ class NamingTheFile(unittest.TestCase):
         self.assertEqual(item.name, "Game 2.iso")
 
 
-# --- what the image actually is ---------------------------------------------
-
 class ReadingTheImage(ImageCase):
     def test_a_ps3_image_is_identified_from_its_param_sfo(self):
         item = transfer.inspect(self.ps3())
@@ -356,8 +275,6 @@ class ReadingTheImage(ImageCase):
         self.assertEqual(item.destination, PS2_DIR)
 
     def test_the_filename_is_never_believed(self):
-        # The exact fault: webMAN made a PS3ISO folder inside PS2ISO because it
-        # read the name. This file says PS3ISO and is a PS2 disc.
         path = make_transfer.ps2(self.folder, make_transfer.LYING_NAME)
         item = transfer.inspect(path)
         self.assertEqual(item.platform, transfer.PS2)
@@ -384,8 +301,6 @@ class ReadingTheImage(ImageCase):
         self.assertTrue(item.reason)
 
     def test_the_root_marker_places_a_ps3_disc_with_an_unreadable_sfo(self):
-        # PS3_DISC.SFB at the root is enough to know which folder it belongs
-        # in even when the part carrying the name and ID cannot be read.
         path = self.ps3()
         with mock.patch.object(transfer.isoid, "identify",
                                return_value=transfer.isoid.IsoIdentity(
@@ -396,8 +311,6 @@ class ReadingTheImage(ImageCase):
         self.assertEqual(platform, transfer.PS3)
         self.assertIn("could not be read", identity.reason)
 
-
-# --- the queue the user is shown --------------------------------------------
 
 class TheQueue(ImageCase):
     def test_the_queue_says_what_each_one_is_and_where_it_is_going(self):
@@ -422,8 +335,6 @@ class TheQueue(ImageCase):
         self.assertEqual(len(transfer.sendable(items)), 1)
 
 
-# --- what is already on the console -----------------------------------------
-
 class WhatIsAlreadyThere(ImageCase):
     def test_the_game_folders_are_listed_read_only(self):
         lister = FakeLister({PS3_DIR: [("Old Game.iso", 1024)],
@@ -432,7 +343,6 @@ class WhatIsAlreadyThere(ImageCase):
         self.assertEqual([item.name for item in files],
                          ["Ico.iso", "Old Game.iso"])
         self.assertEqual(listings[PS3_DIR], {"old game.iso": 1024})
-        # A folder the console does not have is not an error worth a sentence.
         self.assertNotIn("/dev_hdd0/PSPISO", listings)
 
     def test_a_queued_file_already_there_is_marked_and_left_unticked(self):
@@ -445,8 +355,6 @@ class WhatIsAlreadyThere(ImageCase):
         self.assertIn("Already on the console", items[0].plan_text)
 
     def test_the_match_is_made_on_the_name_it_will_have_not_the_local_one(self):
-        # The point of matching after renaming: on this computer it is called
-        # "A Game & Friends [BLES01428].iso" and on the console it is not.
         path = self.ps3("A Game & Friends [BLES01428].iso", pad_to=8192)
         items = transfer.build_queue([path])
         transfer.match_console(
@@ -474,15 +382,6 @@ class WhatIsAlreadyThere(ImageCase):
 
 
 class TheTickTheUserTookOut(ImageCase):
-    """Reported off hardware. Untick them, press copy, and they all go.
-
-    The button reads the console again on its way to the confirmation box and
-    matches the queue against what comes back. That match set wanted = True on
-    every row the console did not already hold, which is every row the user
-    had just unticked, so the decision lasted until the moment it mattered and
-    was then thrown away.
-    """
-
     def queued(self, name="A Game.iso"):
         return transfer.build_queue([self.ps3(name, pad_to=8192)])
 
@@ -492,15 +391,10 @@ class TheTickTheUserTookOut(ImageCase):
         items[0].ticked = False
         transfer.match_console(items, {PS3_DIR: {}})
         self.assertFalse(items[0].wanted)
-        # And again, because the console is read on entry, on the button and
-        # after every run.
         transfer.match_console(items, {PS3_DIR: {}})
         self.assertFalse(items[0].wanted)
 
     def test_a_duplicate_found_for_the_first_time_still_unticks_itself(self):
-        # The other half of it. Nothing above may cost the scan its ability
-        # to take the tick out of a row the console turns out to hold in full,
-        # which is what stops a copy that would take hours and change nothing.
         path = self.ps3("A Game.iso", pad_to=8192)
         items = transfer.build_queue([path])
         transfer.match_console(items,
@@ -514,8 +408,6 @@ class TheTickTheUserTookOut(ImageCase):
         self.assertTrue(items[0].wanted)
 
     def test_a_part_copied_row_the_user_unticked_is_left_alone(self):
-        # A partial is offered as something to carry on with, and that is a
-        # proposal about a row nobody has touched.
         items = self.queued()
         items[0].wanted = False
         items[0].ticked = False
@@ -524,8 +416,6 @@ class TheTickTheUserTookOut(ImageCase):
         self.assertFalse(items[0].wanted)
 
     def test_a_run_unticking_what_it_copied_is_not_a_user_decision(self):
-        # settle_after_run takes the tick out of a game that has just landed.
-        # That has to stay a proposal the next scan can act on normally.
         items = self.queued()
         items[0].status = transfer.DONE
         transfer.settle_after_run(items)
@@ -534,15 +424,6 @@ class TheTickTheUserTookOut(ImageCase):
 
 
 class AGameAlreadyInstalledOnTheConsole(ImageCase):
-    """The file is not there and the game is. Two different answers.
-
-    Measured on a real console: fourteen images were offered as 144.6 GB and
-    ten and a half hours of copying with every one ticked, and six of them
-    were games already installed under their own title IDs in /dev_hdd0/game.
-    Matching on file name and size found nothing, because an installed game is
-    not a file in the folder an image is copied into.
-    """
-
     INSTALLED = "BLES01428"
 
     def queued(self, name="A Game.iso"):
@@ -555,9 +436,6 @@ class AGameAlreadyInstalledOnTheConsole(ImageCase):
         self.assertTrue(items[0].installed)
 
     def test_it_arrives_unticked_so_hours_cannot_start_by_accident(self):
-        # Nine ticked rows and a paragraph asking somebody to untick what they
-        # do not need is how a 141 GB queue starts by accident. The same rule
-        # an image of this name in the destination folder has always followed.
         items = self.queued()
         transfer.match_console(items, {}, [self.INSTALLED])
         self.assertFalse(items[0].wanted)
@@ -565,7 +443,6 @@ class AGameAlreadyInstalledOnTheConsole(ImageCase):
         self.assertIn(self.INSTALLED, items[0].plan_text)
 
     def test_ticking_one_survives_the_console_being_read_again(self):
-        # The way back has to hold, or the restrictive default becomes a wall.
         items = self.queued()
         transfer.match_console(items, {}, [self.INSTALLED])
         items[0].ticked = True
@@ -573,8 +450,6 @@ class AGameAlreadyInstalledOnTheConsole(ImageCase):
         self.assertTrue(items[0].wanted)
 
     def test_the_same_image_already_in_the_folder_is_still_a_duplicate(self):
-        # The other of the two situations, and it behaves as it did: the same
-        # file in the folder it is going to is a duplicate and is unticked.
         path = self.ps3("A Game.iso", pad_to=8192)
         items = transfer.build_queue([path])
         transfer.match_console(items,
@@ -585,8 +460,6 @@ class AGameAlreadyInstalledOnTheConsole(ImageCase):
         self.assertIn("Already on the console", items[0].plan_text)
 
     def test_a_duplicate_image_is_not_also_reported_as_installed(self):
-        # One row says one thing. The image being in the folder already is the
-        # more specific answer and it is the one shown.
         path = self.ps3("A Game.iso", pad_to=8192)
         items = transfer.build_queue([path])
         transfer.match_console(items,
@@ -595,8 +468,6 @@ class AGameAlreadyInstalledOnTheConsole(ImageCase):
         self.assertEqual(transfer.installed_on_console(items), [])
 
     def test_the_notes_name_only_the_ones_the_user_ticked(self):
-        # console_notes is read at the point of confirming, where the box has
-        # to describe the queue. A game left unticked is not in it.
         items = self.queued()
         transfer.match_console(items, {}, [self.INSTALLED])
         self.assertEqual(transfer.console_notes(transfer.chosen(items)), [])
@@ -620,10 +491,6 @@ class AGameAlreadyInstalledOnTheConsole(ImageCase):
         self.assertFalse(items[0].installed)
 
     def test_the_estimate_offers_the_total_with_and_without_them(self):
-        # Reported off hardware: the running total read 144.6 GB and ten and
-        # a half hours, which was every row copied including the eight the
-        # console already had installed. One figure left nothing to decide
-        # with, so both are given and neither row is unticked for the user.
         here = transfer.QueueItem(platform=transfer.PS3, wanted=True,
                                   installed=True, title_id=self.INSTALLED,
                                   name="A Game.iso", size=100 * 1024 ** 3)
@@ -634,13 +501,9 @@ class AGameAlreadyInstalledOnTheConsole(ImageCase):
         self.assertIn("20.0 GB", text)
         self.assertIn("already has installed", text)
         self.assertIn("Without it", text)
-        # And the decision is still the user's to make.
         self.assertTrue(here.wanted)
 
     def test_a_queue_with_none_installed_is_costed_in_one_figure(self):
-        # The second figure is the answer to a queue that carries games the
-        # console already has. A queue that carries none of them must read
-        # exactly as it did.
         items = [transfer.QueueItem(platform=transfer.PS3, wanted=True,
                                     size=20 * 1024 ** 3)]
         text = transfer.time_estimate(items)
@@ -648,27 +511,12 @@ class AGameAlreadyInstalledOnTheConsole(ImageCase):
         self.assertNotIn("Without", text)
 
 
-# --- recognising a game that is already there --------------------------------
-
 class RecognisingWhatIsAlreadyThere(ImageCase):
-    """Item 10. A game was copied, and copying it again copied all of it.
-
-    Three things had to line up for that. The list of what is on the console
-    was read when the screen was entered and never again, so a game put there
-    by the run a minute earlier was not in it. The item that had just finished
-    kept its tick, because nothing told the queue what the run had done. And
-    the permission to write over the top of a file outlived the file it was
-    given about, which disarmed the one check made at the moment of the copy.
-    """
-
     def item(self, size=8192, name="A Game.iso", **kwargs):
         return transfer.QueueItem(path="x", filename=name, size=size,
                                   platform=transfer.PS3, name=name, **kwargs)
 
     def test_a_finished_transfer_leaves_the_queue_saying_it_is_there_now(self):
-        # The reported fault. The run put the file on the console and proved
-        # it with a fresh listing; leaving the row ticked and the button live
-        # invited the user to spend the hours a second time.
         item = self.item(status=transfer.DONE, wanted=True)
         transfer.settle_after_run([item])
         self.assertEqual(item.present, "same")
@@ -677,17 +525,12 @@ class RecognisingWhatIsAlreadyThere(ImageCase):
         self.assertIn("on the console", item.plan_text)
 
     def test_a_stopped_transfer_leaves_it_marked_as_part_copied(self):
-        # A run that stopped leaves a short file under the right name, and the
-        # next one has to be offered as carrying on from it.
         item = self.item(status=transfer.PARTIAL, resume_from=3000)
         transfer.settle_after_run([item])
         self.assertEqual(item.present, "shorter")
         self.assertEqual(item.present_bytes, 3000)
 
     def test_a_tick_survives_the_console_being_read_again(self):
-        # The user was shown the row, told the console already had it, and
-        # ticked it anyway. Re-reading the console on the way to the copy must
-        # not quietly undo that decision.
         item = self.item(present="same", wanted=True, overwrite=True)
         transfer.match_console([item], {PS3_DIR: {"a game.iso": 8192}})
         self.assertTrue(item.wanted)
@@ -695,10 +538,6 @@ class RecognisingWhatIsAlreadyThere(ImageCase):
         self.assertIn("copied over again", item.plan_text)
 
     def test_permission_to_copy_over_the_top_does_not_outlive_its_file(self):
-        # This is what made a whole copy possible. The tick authorised writing
-        # over one particular file; once the console no longer has that file,
-        # keeping the authorisation set would let a later identical file
-        # through the last check in plan() without anybody deciding anything.
         item = self.item(present="same", wanted=True, overwrite=True)
         transfer.match_console([item], {PS3_DIR: {}})
         self.assertFalse(item.overwrite)
@@ -706,8 +545,6 @@ class RecognisingWhatIsAlreadyThere(ImageCase):
         self.assertEqual(item.status, transfer.ALREADY)
 
     def test_the_same_name_at_a_different_size_is_still_offered(self):
-        # A partial and a different file share a name with this one and must
-        # both still be copyable, each saying which of the two it is.
         part = self.item()
         transfer.match_console([part], {PS3_DIR: {"a game.iso": 3000}})
         self.assertTrue(part.wanted)
@@ -718,8 +555,6 @@ class RecognisingWhatIsAlreadyThere(ImageCase):
         self.assertIn("different file", other.plan_text)
 
     def test_the_notes_name_every_file_the_console_already_has(self):
-        # One wording, used by the table, the confirmation and the panel, so
-        # that the three cannot come to disagree about the same file.
         same = self.item(name="Same.iso", present="same", wanted=False)
         part = self.item(name="Part.iso", present="shorter", wanted=True)
         other = self.item(name="Other.iso", present="different", wanted=True)
@@ -737,14 +572,10 @@ class RecognisingWhatIsAlreadyThere(ImageCase):
         self.assertEqual(transfer.console_notes([self.item()]), [])
 
     def test_a_row_ticked_again_after_the_run_stops_saying_copied(self):
-        # Otherwise the column reports the last run while the tick beside it
-        # asks for another, and the two say opposite things.
         item = self.item(status=transfer.DONE, present="same", wanted=True,
                          overwrite=True)
         self.assertIn("copied over again", item.plan_text)
 
-
-# --- free space --------------------------------------------------------------
 
 class FreeSpace(unittest.TestCase):
     def test_a_queue_that_does_not_fit_is_refused_before_anything_starts(self):
@@ -776,8 +607,6 @@ class FreeSpace(unittest.TestCase):
         self.assertNotIn("dev_flash", names)
 
 
-# --- being honest about the time --------------------------------------------
-
 class HonestAboutTheTime(ImageCase):
     def test_hours_are_said_as_hours(self):
         self.assertEqual(transfer.format_duration(3600), "about 1 hour")
@@ -799,8 +628,6 @@ class HonestAboutTheTime(ImageCase):
         self.assertTrue(any("SSD" in tip for tip in transfer.TIPS))
 
 
-# --- planning against the console -------------------------------------------
-
 class Planning(ImageCase):
     def item(self, size=8192, name="A Game.iso", **kwargs):
         return transfer.QueueItem(path="x", filename=name, size=size,
@@ -812,9 +639,6 @@ class Planning(ImageCase):
         self.assertEqual(item.status, transfer.ALREADY)
 
     def test_a_file_never_checked_against_the_console_is_not_copied_over(self):
-        # The scan failed, or the file was added before it finished, so the
-        # user was never shown that the console already had it. Finding out at
-        # the last moment must not cost them the hours anyway.
         item = self.item(wanted=True)
         transfer.plan([item], {PS3_DIR: {"a game.iso": 8192}})
         self.assertEqual(item.status, transfer.ALREADY)
@@ -838,8 +662,6 @@ class Planning(ImageCase):
         self.assertEqual(item.name, "A Game 2.iso")
         self.assertEqual(report.renamed, [("A Game.iso", "A Game 2.iso")])
 
-
-# --- the run itself ----------------------------------------------------------
 
 class RunningIt(ImageCase):
     def run_transfer(self, items, writer, **kwargs):
@@ -884,7 +706,6 @@ class RunningIt(ImageCase):
         items = transfer.build_queue([self.ps3("A.iso", 4096)])
         writer = FakeWriter()
         self.run_transfer(items, writer)
-        # Listed once before, once after. The one after is the evidence.
         self.assertGreaterEqual(writer.listed.count(PS3_DIR), 2)
 
     def test_a_file_that_did_not_land_is_reported_rather_than_claimed(self):
@@ -894,8 +715,6 @@ class RunningIt(ImageCase):
             def store_resumable(self, source, path, **kwargs):
                 result = FakeWriter.store_resumable(self, source, path,
                                                     **kwargs)
-                # A 226 and nothing in the folder: exactly what a console that
-                # ran out of room does.
                 self.files.pop(path, None)
                 return result
 
@@ -920,8 +739,6 @@ class RunningIt(ImageCase):
         self.assertTrue(report.skipped[0].detail)
 
 
-# --- resume ------------------------------------------------------------------
-
 class Resuming(ImageCase):
     def test_a_partial_from_a_previous_run_is_carried_on_from(self):
         path = self.ps3("A.iso", 8192)
@@ -932,8 +749,8 @@ class Resuming(ImageCase):
         items = transfer.build_queue([path])
         transfer.match_console(items, {PS3_DIR: {"a.iso": 3000}})
         report = transfer.Transfer(items, writer).run()
-        self.assertEqual(writer.stores[0][1], 3000)          # started at 3000
-        self.assertEqual(writer.stores[0][2], whole - 3000)  # sent the rest
+        self.assertEqual(writer.stores[0][1], 3000)
+        self.assertEqual(writer.stores[0][2], whole - 3000)
         self.assertEqual(len(writer.files[f"{PS3_DIR}/A.iso"]), whole)
         self.assertEqual(len(report.sent), 1)
 
@@ -1004,7 +821,7 @@ class Resuming(ImageCase):
             control.resume()))
         control.pause()
         self.assertTrue(control.should_continue())
-        self.assertTrue(ticks)               # it waited rather than returning
+        self.assertTrue(ticks)
         self.assertFalse(control.paused)
 
     def test_cancel_releases_a_pause(self):
@@ -1012,8 +829,6 @@ class Resuming(ImageCase):
         control.pause()
         self.assertFalse(control.should_continue())
 
-
-# --- the failures that actually happen --------------------------------------
 
 class WhenThingsGoWrong(ImageCase):
     def test_a_file_removed_between_the_queue_and_the_upload(self):
@@ -1036,7 +851,6 @@ class WhenThingsGoWrong(ImageCase):
         landed = len(writer.files[f"{PS3_DIR}/A.iso"])
         self.assertEqual(landed, 8192)
 
-        # And the next run finishes it rather than starting again.
         writer.fail_after = None
         again = transfer.build_queue([path])
         transfer.match_console(again, {PS3_DIR: {"a.iso": landed}})
@@ -1082,8 +896,6 @@ class WhenThingsGoWrong(ImageCase):
         self.assertIn(f"{PS3_DIR}/A Game 2.iso", writer.files)
 
 
-# --- REST before STOR, against something that speaks FTP --------------------
-
 def factory_for(server):
     def factory():
         ftp = ftplib.FTP()
@@ -1094,8 +906,6 @@ def factory_for(server):
 
 
 class ResumeOverRealFtp(ImageCase):
-    """The mock speaks REST before STOR, so the mechanism is proven not assumed."""
-
     def start(self, files=None):
         server = MockWebmanFtp(listings={}, files=files or {}, writable=True)
         server.start()
@@ -1165,7 +975,6 @@ class ResumeOverRealFtp(ImageCase):
                              handle.read())
 
     def test_the_existing_methods_still_behave(self):
-        # ftpwrite is another agent's module and this addition is additive.
         path = self.ps3("A.iso", 4096)
         server = self.start()
         writer = self.writer_for(server)
@@ -1173,8 +982,6 @@ class ResumeOverRealFtp(ImageCase):
         self.assertEqual(writer.store(path, "/dev_hdd0/packages/x.pkg"), whole)
         self.assertEqual(writer.size("/dev_hdd0/packages/x.pkg"), whole)
 
-
-# --- the screen --------------------------------------------------------------
 
 class ScreenCase(ImageCase):
     def setUp(self):
@@ -1203,29 +1010,11 @@ class ScreenCase(ImageCase):
         screen._storage = lambda host: self.devices
         screen.confirm = lambda queue: True
         self.addCleanup(screen.deleteLater)
-        # deleteLater only queues it. Without a pump the screens pile up and
-        # are destroyed at some unpredictable later moment, which is how the
-        # shell tests came to take the process down several hundred tests
-        # after the one that made the mess.
         self.addCleanup(APP.processEvents)
         self.screen = screen
         return screen
 
     def settle(self, screen=None):
-        """Wait for the workers AND for their results to reach the GUI thread.
-
-        services.wait() only drains the thread pool. A task's finished signal
-        is queued to the GUI thread, so a single processEvents() can return
-        before the handler has run, and a handler that starts more work -- the
-        end of a transfer queues the console being listed again -- leaves a
-        second round undelivered. A fixed number of rounds was close enough to
-        pass most of the time, which is the worst way for a test to behave.
-
-        Pumping until the pool has stayed idle across three passes is
-        deterministic: the handler runs on the first, anything it submits is
-        in flight by the second, and the third confirms nothing new arrived.
-        The deadline means a genuine hang still fails rather than spinning.
-        """
         deadline = time.monotonic() + 10.0
         quiet = 0
         while time.monotonic() < deadline:
@@ -1274,9 +1063,6 @@ class TheScreen(ScreenCase):
                       screen._console_heading.text())
 
     def test_the_dot_entries_are_not_games_and_are_not_counted(self):
-        # Reported off hardware: the heading said 30 items when the console
-        # had far fewer, because every folder contributes a "." and a ".."
-        # and they were being listed with blank sizes.
         screen = self.build(listings={PS3_DIR: [("Old Game.iso", 4096)],
                                       PS2_DIR: [("Ico.iso", 2048)]})
         screen.on_enter()
@@ -1348,10 +1134,6 @@ class TheScreen(ScreenCase):
         self.assertIn("Finished", screen._panel_heading.text())
         self.assertIn("A.iso", screen._panel_body.text())
         self.assertFalse(screen._working)
-        # The console is listed again afterwards, and the report of what
-        # happened is still on screen rather than having been wiped by it.
-        # The path is asked for with a trailing slash; a server answers the
-        # same either way and the count is what this is about.
         asked = [path.rstrip("/") for path in self.lister.asked]
         self.assertGreaterEqual(asked.count(PS3_DIR), 2)
         self.assertIn("Finished", screen._panel_heading.text())
@@ -1388,26 +1170,12 @@ class TheScreen(ScreenCase):
         self.assertIn("No console address", screen._panel_heading.text())
 
 
-# --- item 10: the game that was copied twice ---------------------------------
-
 class TheGameItAlreadyHas(ScreenCase):
-    """Reported off hardware. Minecraft was copied, then copied again in full.
-
-    The list of what is on the console was read when the screen was entered
-    and at no point after it, so by the time the button was pressed it was
-    describing a console that no longer existed. The row said "It will be
-    copied", the tick was in it, and the confirmation box did not mention the
-    console at all.
-    """
-
     def console_from(self, writer):
-        """A lister reading the same console the writer is writing to."""
         self.lister = WriterBackedLister(writer)
         return lambda host: self.lister
 
     def test_a_game_that_has_just_been_copied_is_not_offered_again(self):
-        # The fault itself, end to end: copy it, and then find out whether the
-        # screen still invites you to spend the hours a second time.
         path = self.ps3("Minecraft [BLES01976].iso", 8192)
         writer = FakeWriter()
         screen = self.build(writer=writer)
@@ -1430,9 +1198,6 @@ class TheGameItAlreadyHas(ScreenCase):
         self.assertEqual(writer.stores, [])
 
     def test_the_console_is_asked_again_when_the_button_is_pressed(self):
-        # A game can arrive between entering the screen and pressing the
-        # button: from the run a minute ago, or from another computer. The
-        # snapshot taken on entry knows nothing about it.
         path = self.ps3("A Game.iso", 8192)
         screen = self.build(listings={PS3_DIR: [], PS2_DIR: []})
         screen.on_enter()
@@ -1454,9 +1219,6 @@ class TheGameItAlreadyHas(ScreenCase):
         self.assertIn("Already on the console", row.text(5))
 
     def test_the_confirmation_describes_the_queue_and_nothing_else(self):
-        # With one file ticked the box still said nine games were ticked and
-        # named two duplicates that were going nowhere. Something the user
-        # has already decided against does not need repeating here.
         path = self.ps3("A Game.iso", 8192)
         screen = self.build(
             listings={PS3_DIR: [("A Game.iso", self.size(path))],
@@ -1470,7 +1232,6 @@ class TheGameItAlreadyHas(ScreenCase):
         self.assertIn("1 file", text)
 
     def test_ticking_a_duplicate_puts_it_back_in_the_box(self):
-        # The warning that does apply to a file being copied is still made.
         path = self.ps3("A Game.iso", 8192)
         screen = self.build(
             listings={PS3_DIR: [("A Game.iso", self.size(path))],
@@ -1485,9 +1246,6 @@ class TheGameItAlreadyHas(ScreenCase):
         self.assertIn("A Game.iso", text)
 
     def test_a_game_installed_on_the_console_arrives_unticked(self):
-        # 144.6 GB and ten and a half hours of copying, with six of the
-        # fourteen already installed and every row ticked. A copy that takes
-        # hours and changes nothing must not start by accident.
         path = self.ps3("A Game.iso", 8192)
         screen = self.build(listings={
             PS3_DIR: [], PS2_DIR: [],
@@ -1497,11 +1255,8 @@ class TheGameItAlreadyHas(ScreenCase):
         screen.add_files([path])
         row = self.rows()[0]
         self.assertEqual(row.checkState(0), Qt.Unchecked)
-        # And the row says why it arrived that way rather than only that it
-        # is not ticked.
         self.assertIn("already installed on this console", row.text(5))
         self.assertIn("Tick it", row.text(5))
-        # Nothing is queued, so the box has nothing to warn about.
         text = screen.confirm_text(transfer.chosen(screen._items))
         self.assertNotIn(transfer.INSTALLED_LEAD, text)
 
@@ -1520,8 +1275,6 @@ class TheGameItAlreadyHas(ScreenCase):
         self.assertIn("BLES01428", text)
 
     def test_a_part_copied_file_is_still_offered_and_says_which_it_is(self):
-        # Same name, different size. That is a run that stopped or another
-        # dump of the game, and either way it must still be copyable.
         path = self.ps3("A Game.iso", 8192)
         with open(path, "rb") as handle:
             head = handle.read(3000)
@@ -1542,9 +1295,6 @@ class TheGameItAlreadyHas(ScreenCase):
         self.assertEqual(writer.stores[0][1], 3000)
 
     def test_a_console_that_cannot_be_read_again_says_so_in_the_box(self):
-        # The check is not always possible. Saying nothing and copying anyway
-        # is how the hours get spent, so the box says the check was missed and
-        # the run still refuses to send a file that is already there in full.
         path = self.ps3("A Game.iso", 8192)
         with open(path, "rb") as handle:
             whole = handle.read()
@@ -1563,8 +1313,6 @@ class TheGameItAlreadyHas(ScreenCase):
         self.assertIn("Already on the console", screen._panel_body.text())
 
     def test_ticking_it_again_survives_the_check_the_button_makes(self):
-        # The user was told and ticked it anyway. The new listing on the way
-        # to the copy must not quietly take their decision back off them.
         path = self.ps3("A Game.iso", 8192)
         with open(path, "rb") as handle:
             whole = handle.read()
@@ -1583,19 +1331,7 @@ class TheGameItAlreadyHas(ScreenCase):
         self.assertEqual(writer.stores[0][1], 0)
 
 
-# --- item 4: the warning nobody could see ------------------------------------
-
 class TheWarningWhereItWillBeRead(ScreenCase):
-    """Reported off hardware. Eight of fourteen rows said it and none showed.
-
-    The only place a queued image was said to be a game the console already
-    has installed was the last column of the table, and that column sits past
-    the right-hand edge of the window at the width this screen opens at. The
-    same words now appear above the queue, behind an arrow: nine names at full
-    length with a paragraph under them left two of twelve file rows on screen,
-    and the file list is the thing being acted on.
-    """
-
     INSTALLED = "BLES01428"
 
     def installed_screen(self):
@@ -1608,8 +1344,6 @@ class TheWarningWhereItWillBeRead(ScreenCase):
         return screen
 
     def test_the_installed_titles_are_named_above_the_queue(self):
-        # Above the table in the layout, and naming the title, so that the
-        # far-right column is not the only place it is said.
         screen = self.installed_screen()
         self.assertFalse(screen._installed_panel.isHidden())
         self.assertIn(self.INSTALLED, screen._installed_panel.text())
@@ -1620,22 +1354,16 @@ class TheWarningWhereItWillBeRead(ScreenCase):
                         layout.indexOf(screen._table))
 
     def test_it_starts_closed_so_the_file_list_keeps_the_room(self):
-        # Nine games named at full length with a paragraph under them left two
-        # of twelve rows visible on a real console.
         screen = self.installed_screen()
         self.assertFalse(screen._installed_panel.is_open())
         self.assertTrue(screen._installed_panel.summary())
 
     def test_the_block_stays_up_once_the_row_is_unticked(self):
-        # The row arrives unticked now, so a block that listed only the ticked
-        # ones would be empty exactly when it has something to say.
         screen = self.installed_screen()
         self.assertFalse(self.rows()[0].checkState(0) == Qt.Checked)
         self.assertFalse(screen._installed_panel.isHidden())
 
     def test_a_queue_with_nothing_installed_shows_no_block(self):
-        # A warning that is on screen whatever the queue holds is furniture,
-        # and the next real one is read as furniture too.
         screen = self.build(listings={PS3_DIR: [], PS2_DIR: []})
         screen.on_enter()
         self.settle(screen)
@@ -1644,8 +1372,6 @@ class TheWarningWhereItWillBeRead(ScreenCase):
         self.assertEqual(screen._installed_panel.text(), "")
 
     def test_clearing_the_queue_takes_the_block_away(self):
-        # A warning left up over a queue that no longer holds the row it is
-        # about is the screen arguing with its own table.
         screen = self.installed_screen()
         screen._on_clear()
         APP.processEvents()
@@ -1653,14 +1379,6 @@ class TheWarningWhereItWillBeRead(ScreenCase):
 
 
 class TheButtonKeepsTheTicksTheUserSet(ScreenCase):
-    """The same fault as TheTickTheUserTookOut, driven through the screen.
-
-    "When you load games and it says this game already on console so you
-    untick them, then when you press copy to console it reselects them all
-    again." The button is where the console is read a second time, so the
-    button is where the ticks came back.
-    """
-
     def test_an_unticked_row_is_not_copied_when_the_button_is_pressed(self):
         screen = self.build(listings={
             PS3_DIR: [], PS2_DIR: [],
@@ -1678,20 +1396,7 @@ class TheButtonKeepsTheTicksTheUserSet(ScreenCase):
         self.assertEqual(self.rows()[0].checkState(0), Qt.Unchecked)
 
 
-# --- the guard ---------------------------------------------------------------
-
 class NothingReachesTheNetwork(ScreenCase):
-    """The rule, tested the only way that has held in this project.
-
-    A seam is not enough on its own: the last three times a feature went in,
-    the seam existed and something still reached a real address, because a
-    code path nobody was looking at built its own client. So the real client
-    classes are replaced with one that raises the moment it is constructed,
-    and the entire flow is then driven through the screen. If any line
-    anywhere in this card builds a real client, this fails at that line rather
-    than after a test run has already been out on the network.
-    """
-
     def test_the_whole_flow_runs_with_every_real_client_replaced(self):
         with mock.patch.object(transfer_screen, "FtpWriter", ExplodingClient), \
                 mock.patch.object(real_ftpwrite, "FtpWriter",
@@ -1717,9 +1422,6 @@ class NothingReachesTheNetwork(ScreenCase):
         self.assertIn("Finished", screen._panel_heading.text())
 
     def test_the_button_itself_reaches_nothing_real_either(self):
-        # The button now reads the console before it writes to it, which is a
-        # new place for a real client to be built. It goes through the same
-        # seam as the scan on entry, and this is what proves it.
         with mock.patch.object(transfer_screen, "FtpWriter",
                                ExplodingClient), \
                 mock.patch.object(real_ftpwrite, "FtpWriter",
@@ -1743,8 +1445,6 @@ class NothingReachesTheNetwork(ScreenCase):
         self.assertIn("Finished", screen._panel_heading.text())
 
     def test_the_domain_has_no_way_to_build_a_client_of_its_own(self):
-        # Transfer is handed a writer and has no factory, no host and no
-        # import that could produce one.
         with open(transfer.__file__, encoding="utf-8") as handle:
             source = handle.read()
         imported = [line for line in source.splitlines()
@@ -1756,12 +1456,9 @@ class NothingReachesTheNetwork(ScreenCase):
         self.assertNotIn("ps3tools.patching", source)
 
     def test_the_exploding_client_really_does_explode(self):
-        # Otherwise the test above would pass by being wrong.
         with self.assertRaises(NetworkAttempted):
             ExplodingClient("192.168.1.10")
 
-
-# --- the wording -------------------------------------------------------------
 
 class WhatTheScreenSays(unittest.TestCase):
     def setUp(self):
@@ -1790,18 +1487,7 @@ class WhatTheScreenSays(unittest.TestCase):
         self.assertTrue(transfer_screen.TransferGamesScreen.tile)
 
 
-
 class TickingARowDoesNotDeleteItUnderQt(ScreenCase):
-    """The redraw a tick causes happens after Qt has finished with the item.
-
-    itemChanged is emitted from inside QTreeWidgetItem::setCheckState. The
-    handler used to rebuild the table straight away, and rebuilding clears it,
-    which deletes every item including the one that call is still running on.
-    Qt then carried on against freed memory. It survived for a long time
-    because the block is usually still mapped; under a long test run it
-    stopped surviving and took the whole process down with SIGBUS.
-    """
-
     def ticked_screen(self):
         path = self.ps3("A Game.iso", 8192)
         screen = self.build(listings={PS3_DIR: [], PS2_DIR: []})
@@ -1814,8 +1500,6 @@ class TickingARowDoesNotDeleteItUnderQt(ScreenCase):
         screen = self.ticked_screen()
         row = self.rows()[0]
         row.setCheckState(0, Qt.Checked)
-        # Reading it is the whole test: a deleted item raises RuntimeError
-        # from shiboken rather than returning its text.
         self.assertEqual(row.checkState(0), Qt.Checked)
         self.assertTrue(row.text(0))
 
@@ -1826,15 +1510,11 @@ class TickingARowDoesNotDeleteItUnderQt(ScreenCase):
         self.assertIn("copied", self.rows()[0].text(5).lower())
 
     def test_the_tick_is_recorded_straight_away(self):
-        # Only the redraw is deferred. What the user chose is acted on inside
-        # the handler, so nothing depends on the timer having run.
         screen = self.ticked_screen()
         self.rows()[0].setCheckState(0, Qt.Checked)
         self.assertTrue([item for item in screen._items if item.wanted])
 
     def test_the_redraw_timer_belongs_to_the_screen(self):
-        # A bare singleShot outliving the widget is a crash on shutdown, and
-        # a crash on shutdown is what this whole area is about.
         screen = self.ticked_screen()
         self.assertIs(screen._redraw.parent(), screen)
         self.assertTrue(screen._redraw.isSingleShot())

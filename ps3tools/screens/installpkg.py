@@ -1,31 +1,3 @@
-"""The install packages screen.
-
-The user picks .pkg files off their own computer, this copies them into the
-console's packages folder and asks the console to install them. DLC, homebrew,
-a title update somebody downloaded elsewhere: anything already on their disk.
-
-It shares every piece of machinery with the game updates card -- the packages
-folder listing, the free space check, the upload, the install call and its
-exact-match allowlist all live in ps3tools.updates and ps3tools.consoleactions
-and are called from here rather than written again. Two code paths that install
-packages onto somebody's console is exactly the thing worth not having.
-
-**The difference between the two cards is stated on this screen, in words.**
-Game updates downloads from Sony and checks what arrived against a checksum
-Sony published, and that check is the reason that card is safe to use. There is
-no equivalent here and there cannot be one: the user chose the file and there
-is no authority to check it against. A screen that looked as careful as the
-other one would be telling a lie by resemblance, so it says so instead.
-
-The header of each file is read, and that is a sanity check and nothing more.
-It says whether the file is shaped like a package and which title it claims to
-be for, which is how somebody finds out they picked the wrong file before it is
-on their console. It proves nothing about what is inside and it is never
-described as though it did. There is no hash of the user's own file anywhere on
-this screen, because a hash with nothing to compare it against is decoration
-that looks like a guarantee.
-"""
-
 import html
 
 from PySide6.QtCore import Qt, Signal
@@ -44,7 +16,6 @@ from ps3tools.shell.screen import Screen
 
 COLUMNS = ["File", "Size", "Title ID", "What it says it is"]
 
-#: The same four, for what is already sitting on the console.
 CONSOLE_COLUMNS = ["File", "Size", "Title ID", "What it says it is"]
 
 CHAIN_NOTE = (
@@ -75,18 +46,12 @@ NO_HOST = (
 
 @register
 class InstallPackagesScreen(Screen):
-    """Upload .pkg files the user chose, and ask the console to install."""
-
     key = "packages"
     title = "Install packages"
     blurb = "Copies package files from this computer to the console."
     tile = "PK"
-    # Beside the game updates card; both of them end at the same install call.
     order = 40
 
-    #: tell the shell something finished, for the line on the connection bar.
-    #: Optional: a shell that has not wired it simply keeps no record of the
-    #: upload, and nothing on this screen depends on it.
     event_noted = Signal(str)
 
     def __init__(self, services, parent=None):
@@ -96,26 +61,13 @@ class InstallPackagesScreen(Screen):
         self._task = None
         self._working = False
         self._panel_token = ""
-        #: What the console's packages folder holds, as last read.
         self._console_rows = []
-        #: Packages still to install, when they are being done one at a time.
         self._install_rest = []
-        #: What has gone in across the whole run, however many presses it took.
         self._installed_so_far = []
-        #: True while the panel is showing the folder listing's own notice.
-        #: It is the only thing the listing is allowed to clear.
         self._listing_owns_panel = False
-        #: The last thing a run put in the panel, so that a notice from the
-        #: folder listing can be taken down without taking the run's result
-        #: with it.
         self._run_panel = None
-        # Seams, so a test does not sit through a real install timeout. The
-        # defaults are what runs against a console: None means each package
-        # is allowed a wait worked out from its own size.
         self.install_poll_seconds = updates.INSTALL_POLL_SECONDS
         self.install_timeout_seconds = None
-        #: One line per package in the run, for the list under the tables.
-        #: [key, what it is called, what it is doing].
         self._queue_rows = []
         self._build()
         if self.theme is not None:
@@ -123,8 +75,6 @@ class InstallPackagesScreen(Screen):
                 self.theme.changed.connect(self._repaint)
             except (AttributeError, RuntimeError):
                 pass
-
-    # -- construction
 
     def _build(self):
         layout = QVBoxLayout(self)
@@ -142,10 +92,6 @@ class InstallPackagesScreen(Screen):
         blurb.setWordWrap(True)
         layout.addWidget(blurb)
 
-        # The whole difference between this card and the game updates card, in
-        # a frame of its own at the top where it cannot be scrolled past. It is
-        # deliberately not a line in the paragraph above: the safety of the
-        # other card must not be read across to this one by anybody.
         self._warning = QFrame()
         self._warning.setObjectName("warningnotice")
         warning = QVBoxLayout(self._warning)
@@ -213,9 +159,6 @@ class InstallPackagesScreen(Screen):
             lambda *args: self._update_install_here())
         layout.addWidget(self._console_table)
 
-        # Shown between one install and the next when they are being done one
-        # at a time. The console puts a dialog on the television and nothing
-        # on this end is told when it closes, so the user says.
         self._next_button = QPushButton("Install the next one")
         self._next_button.clicked.connect(self._on_next_install)
         self._next_button.hide()
@@ -231,9 +174,6 @@ class InstallPackagesScreen(Screen):
         self._detail.setTextInteractionFlags(Qt.TextSelectableByMouse)
         layout.addWidget(self._detail)
 
-        # One line per package, saying which stage it is in. It stays on
-        # screen when the run ends, so a package that did not install is
-        # still there to be read.
         self._queue = QLabel("")
         self._queue.setWordWrap(True)
         self._queue.setTextInteractionFlags(Qt.TextSelectableByMouse)
@@ -241,7 +181,6 @@ class InstallPackagesScreen(Screen):
         layout.addWidget(self._queue)
 
         self._stage = QLabel("")
-        # Room for four lines. It was cut off at three, mid-sentence.
         widgets.fit_progress_label(self._stage)
         layout.addWidget(self._stage)
 
@@ -281,8 +220,6 @@ class InstallPackagesScreen(Screen):
         layout.addLayout(buttons)
         self._paint_warning()
 
-    # -- the seams. Every test replaces all of them; the suite reaches none.
-
     def _lister(self, host):
         return transport.FtpLister(host)
 
@@ -293,12 +230,6 @@ class InstallPackagesScreen(Screen):
         return ConsoleActions(host)
 
     def _storage(self, host):
-        """Free space per device, from the console's own status page.
-
-        The read-only diagnostic client and the storage collector's own parser,
-        so this card and the game updates card have one answer to how much room
-        there is.
-        """
         probe = transport.HttpProbe(host)
         response = probe.get("/")
         if not getattr(response, "ok", False):
@@ -306,12 +237,9 @@ class InstallPackagesScreen(Screen):
         return parsers.parse_storage(parsers.html_to_text(response.body))
 
     def choose_files(self):
-        """The file picker. Overridden in tests, which never open a dialog."""
         paths, _filter = QFileDialog.getOpenFileNames(
             self, "Choose package files", "", FILE_FILTER)
         return list(paths or [])
-
-    # -- lifecycle
 
     def on_enter(self):
         self.check_console()
@@ -329,17 +257,7 @@ class InstallPackagesScreen(Screen):
                 "Wait for this to finish: stopping now can leave a broken "
                 "file in the console's packages folder.")
 
-    # -- the console's packages folder, read before anything starts
-
     def check_console(self):
-        """Read /dev_hdd0/packages and describe what is sitting in it.
-
-        Two jobs. It says what is already there before anything is sent, and
-        it is the recovery list: a package left behind by a failed install can
-        be installed from here without being copied across again. The folder
-        is read rather than remembered, so it survives a restart of this
-        program or of the console.
-        """
         host = self.connection.host if self.connection else ""
         if not host:
             self._show_panel("warn", "No console address has been entered yet",
@@ -369,19 +287,12 @@ class InstallPackagesScreen(Screen):
             self._show_panel("warn", "The console's packages folder could not "
                                      "be read", trouble, owner="listing")
             return
-        # This runs again straight after an install, so it may only clear a
-        # notice it put up itself, and clearing it puts back whatever the run
-        # had said. Two listings in flight, one failing and one not, used to
-        # leave the panel blank: the first replaced "Installed" with its own
-        # warning, and the second took that warning down and revealed nothing.
         if self._listing_owns_panel:
             self._listing_owns_panel = False
             if self._run_panel is not None:
                 self._show_panel(*self._run_panel)
             else:
                 self._hide_panel()
-
-    # -- what is already on the console
 
     def _fill_console_table(self):
         self._console_table.blockSignals(True)
@@ -397,8 +308,6 @@ class InstallPackagesScreen(Screen):
                 row.setCheckState(0, Qt.Unchecked)
             row.setData(0, Qt.UserRole, item.filename)
             row.setData(1, Qt.UserRole, item.title_id or "")
-            # How long the install is given is worked out from the size, so
-            # the size travels with the row rather than being read again.
             row.setData(2, Qt.UserRole, item.size or 0)
             self._console_table.addTopLevelItem(row)
         for index in range(len(CONSOLE_COLUMNS)):
@@ -431,30 +340,13 @@ class InstallPackagesScreen(Screen):
             bool(self._console_selection()) and not self._working)
 
     def _on_install_here(self):
-        """Install what is already on the console. Nothing is copied across.
-
-        This is the recovery path: the files are in the folder already, so the
-        whole download and upload is skipped and the install call is made
-        straight away.
-        """
         chosen = self._console_selection()
         if not chosen:
             return None
-        # A run of its own, so the list starts with these and holds every one
-        # of them until the last has been through.
         self._start_queue([(item[0], item[0]) for item in chosen])
         return self._install_these(chosen)
 
     def _install_these(self, chosen):
-        """Install a list of (filename, title_id, size). One at a time.
-
-        Firing them in a row drops installs: webMAN ignores a request while it
-        is still busy with the last one and says nothing about having done so.
-        The queue now waits for the console to delete each package, which is
-        the signal that was missing, and a setting turns it on. The default
-        stays one press per package until that has been run against hardware
-        with several of them queued.
-        """
         host = self.connection.host if self.connection else ""
         if not host:
             self._show_panel("warn", "No console address has been entered yet",
@@ -478,17 +370,10 @@ class InstallPackagesScreen(Screen):
         self._queue_add([(item[0], item[0]) for item in batch])
 
         def work(control):
-            # One connection for the whole stage. The poll that waits for the
-            # console to delete each package runs down it every second, and
-            # opening a connection per poll is what webMANftpd hangs up over.
             with open_lister(host) as confirm_lister:
                 return updates.install_queue(
                     open_actions(host), batch,
                     updates.package_checker(confirm_lister),
-                    # A package somebody supplied has no published version to
-                    # check against, so the console is asked whether the title
-                    # is there instead. Whole games take longer to install
-                    # than a title update, hence the second timeout.
                     confirm=updates.directory_confirmation(
                         updates.title_reader(confirm_lister)),
                     on_progress=control.progress,
@@ -506,7 +391,6 @@ class InstallPackagesScreen(Screen):
         return task
 
     def _offer_the_next(self):
-        """Ask the user to confirm the console has finished, then go again."""
         if not self._install_rest:
             self._next_button.hide()
             return
@@ -523,32 +407,17 @@ class InstallPackagesScreen(Screen):
             self._install_these(rest)
 
     def _on_installed_here(self, results):
-        """One install has come back. Report it, then offer the next.
-
-        `_installed_so_far` is what has gone in across the whole run however
-        many presses it took, so the final message names all of them rather
-        than only the last.
-        """
         self._queue_results(results)
         landed = [item for item in results if item.confirmed]
         missed = [item for item in results if not item.confirmed]
         self._installed_so_far.extend(landed)
         if landed:
-            # The console has it and said so, which is the first moment this
-            # is worth remembering. One name while there is one, because a
-            # list of filenames is wider than the bar it would be drawn on.
             name = (landed[0].filename if len(landed) == 1
                     else f"{len(landed)} packages")
             self.event_noted.emit(f"Installed {name}")
         if missed:
-            # An install this end could not check is not an install that
-            # failed, and the heading says which happened. Plenty of packages
-            # are DLC or a patch for a game that is already on the console and
-            # leave nothing new to be asked about afterwards.
             failed = [item for item in missed
                       if item.state == updates.STATE_FAILED]
-            # One failing says nothing about the rest, so whatever is left is
-            # still offered rather than being thrown away with it.
             self._show_panel("warn",
                              "Some packages did not install" if failed
                              else "Some installs could not be confirmed",
@@ -575,10 +444,7 @@ class InstallPackagesScreen(Screen):
             f"console. The package files stay in the console's packages "
             f"folder. Nothing here deletes them, and they can be removed from "
             f"the console whenever you like.")
-        # Read the folder again so the list says what is actually there now.
         self.check_console()
-
-    # -- choosing files
 
     def _on_add(self):
         paths = self.choose_files()
@@ -587,7 +453,6 @@ class InstallPackagesScreen(Screen):
         return self.add_files(paths)
 
     def add_files(self, paths):
-        """Read each chosen file's header and put it in the table."""
         known = {item.path for item in self._files}
         for path in paths:
             if path in known:
@@ -618,15 +483,6 @@ class InstallPackagesScreen(Screen):
             if item.reason:
                 row.setToolTip(3, item.reason)
             if item.is_package:
-                # Ticked when it arrives, unlike the game updates card. There
-                # the program proposes the work and the user has not agreed to
-                # any of it; here the user has already picked these files out
-                # of a dialog, and unticking them the moment they appear would
-                # make them do the same job twice.
-                #
-                # A row the user has since unticked stays unticked. This runs
-                # again every time another file is added, and it used to tick
-                # the lot.
                 row.setCheckState(0, Qt.Unchecked if item.declined
                                   else Qt.Checked)
             else:
@@ -641,12 +497,6 @@ class InstallPackagesScreen(Screen):
         self._update_go()
 
     def _on_file_ticked(self, row, _column=0):
-        """Remember a tick the user took out, then refresh the button.
-
-        The one place a tick is known to have come from a person. _fill_table
-        blocks this signal while it rebuilds, so nothing here is ever the
-        table repopulating itself.
-        """
         path = row.data(0, Qt.UserRole)
         for item in self._files:
             if item.path == path:
@@ -670,10 +520,7 @@ class InstallPackagesScreen(Screen):
     def _update_go(self):
         self._go.setEnabled(bool(self.selected_files()) and not self._working)
 
-    # -- doing it
-
     def confirm(self, chosen):
-        """Asked before anything is copied. Overridden in tests."""
         total = sum(item.size for item in chosen)
         lines = [
             f"{len(chosen)} package(s) will be copied to the console, "
@@ -728,18 +575,12 @@ class InstallPackagesScreen(Screen):
         def work(control):
             devices = read_storage(host)
             free = updates.free_bytes_for(devices)
-            # Every file is weighed before any of them is sent, so a run that
-            # cannot finish does not start and leave half of it on the console.
             updates.check_space(free, sum(item.size for item in chosen))
             sent = []
             with open_writer(host) as writer:
                 for item in chosen:
                     if control.cancelled:
                         break
-                    # Read again rather than trusting what the picker said. A
-                    # file can be moved, renamed or deleted between choosing it
-                    # and pressing the button, and a zero byte upload named
-                    # after a package is worse than a refusal.
                     fresh = updates.read_package_file(item.path)
                     if not fresh.is_package:
                         raise updates.UpdateError(
@@ -748,18 +589,8 @@ class InstallPackagesScreen(Screen):
                     remote, count = updates.upload_to_packages(
                         item.path, writer, filename=fresh.filename,
                         progress=control.progress, label=fresh.filename)
-                    # The title ID travels with the upload: it is what the
-                    # console is asked about afterwards to confirm the install
-                    # landed before the next one is fired.
                     sent.append((fresh.filename, remote, count,
                                  getattr(item, "title_id", "") or ""))
-            # Uploads only. Installing runs from the screen, because by
-            # default it is one package at a time with the user saying when
-            # the console has finished each one.
-            #
-            # NEVER build the install list by listing /dev_hdd0/packages:
-            # whatever else is in there belongs to the user and is not ours to
-            # run. Only what this upload just wrote, by exact name.
             return sent, []
 
         task = self.submit(work)
@@ -784,16 +615,12 @@ class InstallPackagesScreen(Screen):
                              "This was stopped before anything was copied "
                              "across.")
             return
-        # Everything is on the console. Now install it, which is its own job
-        # and its own pace.
         self._installed_so_far = []
         self._install_these([(name, title, count)
                              for name, _remote, count, title in sent])
 
     def _on_failed(self, message):
         self._show_panel("error", "This did not finish", message)
-
-    # -- progress
 
     def _on_progress(self, payload):
         if not isinstance(payload, tuple) or len(payload) < 4:
@@ -807,9 +634,6 @@ class InstallPackagesScreen(Screen):
                 self._show_count("")
                 self._bar.setRange(0, 0)
             elif kind == "waiting":
-                # The seconds that have passed and the seconds allowed. The
-                # console says nothing else until it deletes the package, so
-                # a bar here would be moving on a guess.
                 self._stage.setText(
                     f"Installing {label}. {int(done)} seconds so far, of "
                     f"{int(total)} allowed")
@@ -826,20 +650,11 @@ class InstallPackagesScreen(Screen):
                 self._show_count(f"{parsers.human_size(done)} of "
                                  f"{parsers.human_size(total)}")
 
-    # -- the per-package list
-
     def _start_queue(self, rows):
-        """Begin the list: every package named, none of them started."""
         self._queue_rows = []
         self._queue_add(rows)
 
     def _queue_add(self, rows):
-        """Name packages that are not in the list yet.
-
-        Installing one at a time takes several presses, and each press
-        installs part of the same run. Rows already there keep whatever they
-        say, so the one that did not install stays where it can be read.
-        """
         known = {row[0] for row in self._queue_rows}
         for key, name in rows:
             if key not in known:
@@ -847,7 +662,6 @@ class InstallPackagesScreen(Screen):
         self._paint_queue()
 
     def _queue_stage(self, key, text):
-        """Put one package at a stage. An unlisted one is added as it is."""
         if not text:
             return
         for row in self._queue_rows:
@@ -859,22 +673,11 @@ class InstallPackagesScreen(Screen):
         self._paint_queue()
 
     def _queue_results(self, results):
-        """The state each package ended in, left on screen to be read.
-
-        A package that did not install stays in the list saying so. It is the
-        line somebody needs after the run, and a list that quietly dropped it
-        would leave them thinking everything went in.
-        """
         for item in results:
             self._queue_stage(item.filename,
                               item.state or updates.STATE_UNCONFIRMED)
 
     def _paint_queue(self):
-        """The list, with where each package ended up in its own colour.
-
-        Rich text rather than a stylesheet: the colour is per line, and the
-        row it belongs to is the one that changed.
-        """
         lines = []
         for _key, name, state in self._queue_rows:
             said = html.escape(str(state))
@@ -885,13 +688,7 @@ class InstallPackagesScreen(Screen):
         self._queue.setText("<br>".join(lines))
         self._queue.setVisible(bool(self._queue_rows))
 
-    # -- panel, colours and chrome
-
     def _show_panel(self, token, heading, body, owner="run"):
-        # Whoever writes the panel last owns it. The listing runs again after
-        # every install, and it used to be able to clear a panel a failed run
-        # had put up moments earlier: the listing result was still in flight
-        # when the run finished, and the refusal vanished before it was read.
         self._listing_owns_panel = owner == "listing"
         if owner == "run":
             self._run_panel = (token, heading, body)
@@ -999,12 +796,6 @@ class InstallPackagesScreen(Screen):
 
 
 def _install_report(landed, missed):
-    """Which packages went in and which did not, naming both.
-
-    A queue that stopped is reported in full. Somebody who sent seven and got
-    three needs to know which three, and that the rest are sitting on the
-    console waiting to be installed by hand.
-    """
     lines = []
     if landed:
         lines.append(f"Installed: {_and_list([i.filename for i in landed])}.")
@@ -1022,7 +813,6 @@ def _install_report(landed, missed):
 
 
 def _and_list(names):
-    """"a", "a and b", "a, b and c". Used in sentences shown to the user."""
     names = [str(name) for name in names if name]
     if not names:
         return "nothing"

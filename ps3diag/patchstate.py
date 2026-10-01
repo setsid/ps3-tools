@@ -1,79 +1,3 @@
-"""Patch state for the two known Call of Duty PSN fixes.
-
-Two titles have a published fix for a fault that takes PSN down. Black Ops II
-freezes the whole console whenever a PSN session becomes active. Modern Warfare
-3 throws you out of every online lobby on an account made after 2018. Both
-fixes replace one instruction inside the game's own executable. This module
-works out, from an artefact set, whether those titles are installed and whether
-the fix looks as though it has been applied.
-
-What cannot be determined from here, said first because a confident wrong
-answer costs somebody their install:
-
-The files both fixes touch are encrypted SELF binaries. The patched bytes sit
-inside the encrypted, compressed data section. Decrypting needs scetool and the
-appldr keys, which this tool does not ship and will not ship, so the patched
-instruction is never visible to it. Nothing below claims to have seen it. Where
-the answer is "cannot tell", the answer is unknown, and unknown is the common
-case rather than a failure.
-
-What can be read with no keys at all, and is what the states below are built
-from:
-
-  * the size of the file on disk, from a directory listing
-  * the SCE header: magic, version, key revision, header type, header length,
-    and the data length, which is the size of the decrypted ELF and therefore
-    pins down which build of the game this is
-  * the NPDRM control info, which is stored in the clear: licence type,
-    application type, the ContentID, which carries the title ID and the title
-    update, and the CID_FN hash
-  * a SHA-1 of the whole file, if a collector ever computes one
-
-The reference sizes and hashes below cover exactly one title update per title,
-the one each repository was tested against, taken from its README, plus the
-sizes this program's own patcher produces on that same update. A file that
-matches none of them is usually a different update rather than a patched file,
-so a size that is merely unfamiliar produces unknown and not unpatched.
-
-Why this does not just decrypt the file, when the patcher half does:
-
-The patcher has a console in front of it. It opens a connection, pulls the
-whole binary down, runs the scetool that ships alongside it and reads the
-patched instruction out of the decrypted image. That is definitive and this is
-not, and the two are still right to differ, because they are not doing the same
-job. patch_state() runs over an ArtefactSet, and an artefact set carries file
-names and sizes and never file contents. That is the schema, on purpose, so
-that a report zipped up on somebody's console can be read by a helper with no
-console anywhere near them. There are no bytes here to decrypt. Getting them
-would mean a live console, three downloads of six or seven megabytes apiece,
-and a check that quietly stopped working on every saved report, which is most
-of them. Decrypting is a thing the patcher does to a console; this is a thing
-the diagnostic does to a file somebody emailed.
-
-So the two halves know different things and say so. The patcher reads the
-instruction; this reports what a size and a plaintext header can support, and
-says out loud that it has not seen the instruction. Where they disagree the
-patcher is right. Making this one decrypt would take two changes nobody should
-make quietly: artefact sets would have to carry file contents, and the
-transport rule that allows small ranged reads but refuses whole-file downloads
-would have to be widened. Neither is worth it for a check whose honest answer
-is already available from the size.
-
-The strongest keyless inference available is this: re-signing with scetool does
-not reproduce Sony's own compression, so a re-signed file is a different size
-from the stock file while its decrypted data length stays the same. A file
-whose data length matches a known build but whose size does not match that
-build's stock size has been rebuilt by somebody. That is consistent with the
-fix, and it is not proof of it, so it is still reported as unknown with the
-evidence spelled out.
-
-If a decrypted binary ever becomes available, decrypted_state() answers
-properly. It does not restate either patcher's signatures: it imports
-patch-bo2.py and patch-mw3.py and calls their own site finding, so there is one
-definition of where the patch site is and it lives in the repository that owns
-the fix.
-"""
-
 import base64
 import binascii
 import importlib.util
@@ -97,10 +21,6 @@ UNPATCHED = "unpatched"
 UNKNOWN = "unknown"
 MISSING = "missing"
 
-# What a whole install is in, as opposed to what one file is in. A title update
-# that is not installed has no files to have a state, so it is answered here
-# rather than three times over with a file-level state that would have to mean
-# "this file does not exist and that is fine".
 INSTALLED = "installed"
 NO_UPDATE = "no_update"
 
@@ -115,8 +35,6 @@ LOW = "low"
 NO_KEYS = ("The patch is inside the encrypted part of the file and ps3-diag "
            "has no keys, so the instruction itself was not checked.")
 
-# Title updates install to /dev_hdd0/game/<TITLE ID>/USRDIR wherever the game
-# itself lives, and that is the copy both fixes patch.
 GAME_DIR = "/dev_hdd0/game/%s/USRDIR"
 
 Reference = namedtuple("Reference", "state title_id update size sha1")
@@ -127,13 +45,6 @@ Title = namedtuple("Title",
                    "key title repo advice title_ids verified_title_ids "
                    "name_patterns binaries")
 
-# Sizes and hashes are the reference values published in each repository's
-# README, plus the sizes this program's own patcher has been seen to produce.
-# Re-signing is what changes the size: the patched instruction is one word and
-# costs nothing, while rebuilding the compressed data section with scetool does
-# not reproduce Sony's own compression, so every signing setup lands on its own
-# stable size. A patched size matching is therefore evidence and a patched size
-# not matching is not.
 BO2 = Title(
     key="bo2",
     title="Call of Duty: Black Ops II",
@@ -145,14 +56,6 @@ BO2 = Title(
             "than depending on the extra custom firmware controls being left "
             "switched on. Keep the originals: they are the only way back, and "
             "one cannot be rebuilt from a patched copy."),
-    # Every title ID Black Ops II was published under, so that an install is
-    # named as the game it is wherever it came from. Recognising one of these
-    # says nothing about whether the fix suits it: that is verified_title_ids
-    # below, and the two are kept apart on purpose.
-    #
-    # ps3tools.titles holds the same list for the patcher. It is written out
-    # twice rather than imported because this package is the read-only
-    # diagnostic half and is not allowed to depend on the other half.
     title_ids=(
         "BCKS10223", "BCKS10232", "BCUS91450",
         "BLES01717", "BLES01718", "BLES01719", "BLES01720",
@@ -160,37 +63,12 @@ BO2 = Title(
         "BLJM61231",
         "BLUS31011", "BLUS31080", "BLUS31140", "BLUS31141", "BLUS41005",
         "NPEB01204", "NPEB01205", "NPEB01206", "NPEB01207",
-        # NPUB31054 is the North American digital release. It was missing
-        # while 31055 and 31056 were here, and it is the copy somebody was
-        # playing: the tool read a leftover disc folder beside it instead and
-        # told him his title update had not been downloaded.
         "NPUB31054", "NPUB31055", "NPUB31056",
     ),
-    # BLES01717, BLES01718 and BLUS31011 are named in the README. BLUS31140 is
-    # in the repository's own scetool fixtures, as the ContentID
-    # UP0002-BLUS31140_00-CODBLOPS2PATCH09. These four are the ones a working
-    # fix has actually been seen on, and the reference sizes below are theirs.
     verified_title_ids=("BLES01717", "BLES01718", "BLUS31011", "BLUS31140"),
     name_patterns=(re.compile(r"(?i)\bblack\s*ops\s*(?:2|ii)\b"),
                    re.compile(r"(?i)\bbo\s*2\b"),
                    re.compile(r"(?i)\bblops\s*2\b")),
-    # Two patched sizes per file, from two signing routes, both kept.
-    #
-    # 6095184 and 7214528 are the standalone repository's own build, published
-    # in its README. 6096288, 6096288 and 7215488 are what this program's
-    # patcher produced on a real BLES01717 title update 1.19 and were read back
-    # off that console afterwards. Neither set is more correct than the other:
-    # a file patched by either route is patched, and which one did it only says
-    # who signed it. Without our own figures this tool could not recognise its
-    # own output and answered "cannot tell" about a console it had just fixed.
-    #
-    # t6_ps3f.self patched comes out the same size as EBOOT.BIN patched. That
-    # is an observation off a console, not a rule, and it is written out in
-    # full for that reason. The two decrypt to the same image but are signed
-    # separately, each with its own content ID and its own file name, so there
-    # is no guarantee the sizes track each other on another SKU or another
-    # update. Please do not tidy the repetition away by deriving one from the
-    # other: a future pair that differs would be data, not a bug.
     binaries=(
         Binary("EBOOT.BIN", True, "campaign and zombies", 0x1C, 0x21,
                11706540,
@@ -219,8 +97,6 @@ MW3 = Title(
     repo="https://github.com/setsid/mw3-ps3-psn-fix",
     advice=("default.self is campaign and Spec Ops, is a separate binary, "
             "and the fix does not touch it."),
-    # Every title ID Modern Warfare 3 was published under. See the note on
-    # Black Ops II above: recognised is not the same as verified.
     title_ids=(
         "BCKS10195",
         "BLES01428", "BLES01429", "BLES01430", "BLES01431", "BLES01432",
@@ -233,8 +109,6 @@ MW3 = Title(
         "NPEB90450", "NPEB90451",
         "NPUB30787", "NPUB30788",
     ),
-    # BLES01428 is the tested one and is the ID in the README's ContentID.
-    # BLUS30838 is the North American release.
     verified_title_ids=("BLES01428", "BLUS30838"),
     name_patterns=(re.compile(r"(?i)\bmodern\s*warfare\s*3\b"),
                    re.compile(r"(?i)\bmw\s*3\b")),
@@ -242,13 +116,6 @@ MW3 = Title(
         Binary("default_mp.self", True, "multiplayer", 0x19, 0x20, 7578328,
                (Reference(UNPATCHED, "BLES01428", "1.24", 7581072,
                           "1b02160e9daa943789ba5eda7258d1ce47d2df10"),
-                # The American release. Two consoles show this size, which is
-                # what makes it a stock build rather than one this program has
-                # never seen. Without it every American copy came back as
-                # "cannot tell", which is the honest answer to a size nobody
-                # has reported and the wrong one for a size two people have.
-                # No sha1: neither report carried one, and a hash guessed at
-                # would be worse than none.
                 Reference(UNPATCHED, "BLUS30838", "1.24", 7541328, None))),
         Binary("default.self", False, "campaign and Spec Ops", None, None,
                None, ()),
@@ -257,14 +124,11 @@ MW3 = Title(
 TITLES = (BO2, MW3)
 
 
-# --- the encrypted file ----------------------------------------------------
-
 SCE_MAGIC = 0x53434500
 NPDRM_MAGIC = 0x4E504400
 ELF_MAGIC = b"\x7fELF"
 
 HEADER_TYPES = {1: "SELF", 2: "RVK", 3: "PKG", 4: "SPP"}
-# Licence type as scetool prints it. 3 is what both of these titles carry.
 LICENCE_TYPES = {1: "network", 2: "local", 3: "free"}
 
 
@@ -281,13 +145,6 @@ def _u64(data, offset):
 
 
 def header_bytes(record):
-    """The captured head of a file, from whichever encoding it arrived in.
-
-    Artefacts are UTF-8 text, so a collector that captures the first few KB of
-    a binary records it as hex or base64 and names the encoding. Both are
-    accepted here. Anything unreadable comes back as None rather than as a
-    partial buffer that would be parsed as though it were real.
-    """
     if not isinstance(record, dict):
         return None
     raw = record.get("header_hex")
@@ -306,12 +163,6 @@ def header_bytes(record):
 
 
 def read_self_header(data):
-    """Everything the plaintext head of a SELF says about itself.
-
-    Returns a dict always. `kind` is one of self, elf, short or other, and
-    every field that could not be read is absent rather than zero, because a
-    zero here reads as a real value and would be acted on.
-    """
     out = {"kind": "other", "notes": []}
     if not isinstance(data, (bytes, bytearray)):
         return out
@@ -366,8 +217,6 @@ def read_self_header(data):
     return out
 
 
-# scetool spells self_type out; only the values these two titles use are named,
-# and an unrecognised one is reported as its number rather than guessed at.
 SELF_TYPES = {1: "LV0", 2: "LV1", 3: "LV2", 4: "application", 5: "isoldr",
               6: "ldr", 8: "NPDRM application"}
 
@@ -389,11 +238,6 @@ def _read_app_info(data, offset):
 
 
 def _read_control_info(data, offset, size):
-    """The NPDRM block out of the control info, which is not encrypted.
-
-    Walks the chain rather than assuming NPDRM is third, because it is third on
-    a retail file and not on everything.
-    """
     if not offset or not size:
         return {}, None
     end = min(len(data), offset + size)
@@ -432,8 +276,6 @@ def _read_npdrm(data, start, end):
     if magic != NPDRM_MAGIC:
         return {}, "NPDRM control info has the wrong magic"
     text = content_id.split(b"\x00", 1)[0].decode("ascii", errors="replace")
-    # EP0002-BLES01428_00-MW3P000000000124: the underscore is a word character
-    # and swallows the boundary the title ID patterns need.
     return {
         "licence_type": licence_type,
         "licence_type_name": LICENCE_TYPES.get(licence_type),
@@ -444,25 +286,14 @@ def _read_npdrm(data, start, end):
     }, None
 
 
-# --- the decrypted file, using each patcher's own site finding -------------
-
-# Set either of these to the patcher script if the copy that ships is not the
-# one you want used. Nothing here ever fetches them: a missing patcher means
-# the decrypted path answers unknown, which is the honest answer anyway.
 PATCHER_ENV = {"bo2": "PS3DIAG_BO2_PATCHER", "mw3": "PS3DIAG_MW3_PATCHER",
                "bo1": "PS3DIAG_BO1_PATCHER", "mw2": "PS3DIAG_MW2_PATCHER"}
 
-# The vendored copies, which are what an exe has. They are the same scripts the
-# two repositories publish, kept here because those repositories are not on the
-# machine the exe runs on. Without them every file on the patcher screen came
-# back "not recognised" on a console that was perfectly fine.
 PATCHER_FILES = {"bo2": "patch-bo2.py", "mw3": "patch-mw3.py",
                  "mw2": "patch-mw2.py",
                  "bo1": "patch-bo1.py"}
 BUNDLED_DIR = os.path.join("tools", "patchers")
 
-# Sibling checkouts, still searched so that a developer working on one of the
-# fixes gets their working tree rather than the vendored snapshot.
 PATCHER_PATHS = {"bo2": ("bo2/repo/patch-bo2.py", "bo2/patch-bo2.py",
                          "bo2-ps3-psn-freeze-fix/patch-bo2.py"),
                  "mw3": ("mw3-psn-fix/patch-mw3.py",
@@ -481,13 +312,6 @@ def _search_roots():
 
 
 def _bundled_candidates(kind):
-    """tools/patchers/<script> wherever this program's own files are.
-
-    Three places, all of which are the same directory in a source checkout:
-    where PyInstaller unpacks the bundle, the folder the exe sits in, and the
-    repository root. config already works all three out for scetool and the
-    icons, so the answer comes from there rather than from a second guess.
-    """
     name = PATCHER_FILES.get(kind)
     if not name:
         return []
@@ -500,18 +324,10 @@ def _bundled_candidates(kind):
 
 
 def patcher_module(kind):
-    """patch-bo2.py or patch-mw3.py as a module, or None if not to hand.
-
-    Imported rather than copied so that the definition of where the patch site
-    is stays in the script that owns the fix. Both scripts guard their main(),
-    so importing one does nothing.
-    """
     if kind in _patchers:
         return _patchers[kind]
     _patchers[kind] = None
     candidates = []
-    # An override that loses to the bundled copy is not an override, so it goes
-    # first even though the bundled copy is what nearly every run will use.
     env = os.environ.get(PATCHER_ENV.get(kind, ""), "")
     if env:
         candidates.append(env)
@@ -536,20 +352,9 @@ def patcher_module(kind):
 
 
 def decrypted_state(data, kind):
-    """Patch state of a DECRYPTED binary, from the patcher's own site finding.
-
-    Nothing in an artefact set is decrypted, so this is not on the path any
-    live run takes. It is here so that the day somebody does have a decrypted
-    ELF, or a collector grows the ability to produce one, the answer comes from
-    the same code that applies the patch rather than from a second opinion
-    written here.
-    """
     out = {"state": UNKNOWN, "confidence": LOW, "evidence": ""}
     module = patcher_module(kind)
     if module is None:
-        # Flagged rather than only worded, because a caller has to be able to
-        # tell "we looked and the bytes were strange" from "this program could
-        # not look at all". Only the first says anything about the user's file.
         out["tool_fault"] = True
         out["missing"] = PATCHER_FILES.get(kind, "the %s patcher" % kind)
         out["evidence"] = ("%s is missing from this program, so the decrypted "
@@ -593,20 +398,7 @@ def _mw3_decrypted(module, data):
 
 
 def _mw2_decrypted(module, data):
-    """Modern Warfare 2, which finds its hook by signature.
-
-    Like Black Ops 1, there is no recorded offset for this to be checked
-    against, so the whole of the checking lives in the patcher and a refusal
-    from it comes back as unknown rather than as a verdict. Unlike Black Ops
-    1, the patcher also checks two instructions and one pointer value before
-    it will call a build its own, and any of those failing is what produces
-    the unknown.
-    """
     try:
-        # The checks first. A build whose identity cache pointer reads
-        # something else is one the fix would refuse, so reporting it as
-        # unpatched would be telling somebody their file is fine to patch
-        # when it is not.
         module.check(bytes(data))
         offset, state = module.find_site(bytes(data))
     except Exception as error:
@@ -626,14 +418,6 @@ def _mw2_decrypted(module, data):
 
 
 def _bo1_decrypted(module, data):
-    """Black Ops 1, which finds every address it uses in the image itself.
-
-    The other two answer against an offset recorded in titles.py as well as
-    against their own signature. This one has no such offset to answer
-    against, because its two known builds put the same code in different
-    places, so the whole of the checking lives in the patcher and a refusal
-    from it comes back as unknown rather than as a verdict.
-    """
     try:
         offset, state = module.find_site(bytes(data))
     except module.NotThisBuild as error:
@@ -677,24 +461,6 @@ def _bo2_decrypted(module, data):
 
 
 def _bo2_nop_sites(module, data, start):
-    """Every place in the window where a patched-out call could be sitting.
-
-    The patcher has no already-patched case: it looks for a branch and stops if
-    there is not one. The window and the two constants are its own.
-
-    Every candidate comes back rather than the first one. find_call looks for a
-    branch, which is never padding, so the first it meets is the call. This
-    looks for a nop, and a nop between the size argument and the call is
-    ordinary compiler output. Taking the first put Black Ops II's multiplayer
-    patch site several instructions early, and a file this program had patched
-    itself came back as unrecognised on the user's own console while the
-    campaign binary beside it read correctly.
-
-    Which candidate is the patch site is settled by the caller against the
-    offset recorded for the title. That is still two readings of the same
-    question: this one narrows the field by instruction pattern, and the table
-    says which of them this build puts it at.
-    """
     out = []
     seen_size = False
     for step in range(0, 16):
@@ -710,22 +476,11 @@ def _bo2_nop_sites(module, data, start):
     return out
 
 
-# --- the inventory ---------------------------------------------------------
-
-
 def is_verified(spec, title_id):
-    """Whether a working fix has actually been seen on this exact release.
-
-    False does not mean the release is a stranger. It means this is one of the
-    published title IDs nobody has reported back on, so the reference sizes and
-    hashes above are somebody else's release and everything read here is that
-    much weaker. The patcher half attempts those; this half only says so.
-    """
     return (title_id or "").upper() in spec.verified_title_ids
 
 
 def _match(entry):
-    """(title spec, title ID, how it was matched) for one inventory row."""
     name = entry.get("name") or ""
     title_id = (entry.get("title_id") or find_title_id(name) or "").upper()
     for spec in TITLES:
@@ -738,14 +493,6 @@ def _match(entry):
 
 
 def installed_titles(artefact_set):
-    """What is under /dev_hdd0/game, or None when that was never listed.
-
-    None and [] are different answers and the difference is the whole of the
-    third state below. [] means the console was asked and has no title update
-    installed for anything. None means nobody asked, because the category
-    failed or the report predates the collector recording it, and then nothing
-    at all can be said about title updates.
-    """
     records = artefact_set.facts(CATEGORY).get("installed_titles")
     if not isinstance(records, list):
         return None
@@ -753,15 +500,6 @@ def installed_titles(artefact_set):
 
 
 def installed_entry(spec, records, title_id):
-    """The /dev_hdd0/game entry for one install, or None.
-
-    Matched on the title ID when the inventory row carried one. When it did not
-    - a disc image named "Modern Warfare 3 (Europe).iso" carries no ID in its
-    name, which is common - any of that release's published IDs being installed
-    is taken as the same game, because a console holding one title update for
-    Modern Warfare 3 and a separate disc of Modern Warfare 3 that it does not
-    belong to is not a case worth reporting a worse answer for.
-    """
     for record in records or []:
         found = (record.get("title_id") or "").upper()
         if title_id and found == title_id:
@@ -772,13 +510,6 @@ def installed_entry(spec, records, title_id):
 
 
 def collected_usrdir(artefact_set, title_id, spec=None):
-    """(files, where they came from) for one title's USRDIR, or (None, "").
-
-    Two shapes are accepted. A games/facts.json `installed_titles` list, which
-    is what a collector walking /dev_hdd0/game produces, and a raw FTP listing
-    saved as games/<something with the title ID and USRDIR>.txt. Both are read
-    the same way so neither is privileged.
-    """
     record = installed_entry(spec, installed_titles(artefact_set), title_id)
     if record is not None:
         files = [item for item in record.get("files") or []
@@ -810,13 +541,6 @@ def _reference(binary, state):
 
 
 def _reference_for_size(binary, state, size):
-    """The reference of this state whose size is the one on disk, if any.
-
-    Every signing setup gives a patched file its own size, so one file has as
-    many patched references as there are known ways it gets patched. All of
-    them are asked rather than only the first, which is how this tool came to
-    say "cannot tell" about a file it had patched itself.
-    """
     if size is None:
         return None
     for reference in binary.references:
@@ -826,8 +550,6 @@ def _reference_for_size(binary, state, size):
 
 
 def _header_notes(binary, header, title_id):
-    """Everything the plaintext header says, and whether it says anything
-    wrong. Returns (notes, problem)."""
     notes = []
     problem = None
     if header.get("kind") != "self":
@@ -866,12 +588,6 @@ def _header_notes(binary, header, title_id):
 
 
 def _state_from_file(binary, record, header, title_id):
-    """Patch state of one file that is present, and why.
-
-    The order is deliberate: a hash settles it, a size against a known build is
-    evidence, and a header on its own never decides the state, only describes
-    the file.
-    """
     notes = []
     size = record.get("size")
     if not isinstance(size, int):
@@ -948,10 +664,6 @@ def _sentences(notes):
 def _binary_record(spec, binary, usrdir, files, source, title_id):
     out = {
         "name": binary.name,
-        # No folder, no path. A path was once built out of whatever the
-        # inventory row was called, which on a disc image produced
-        # "....iso/default_mp.self" and told the reader their game files were
-        # inside a file. The name on its own says less and says nothing wrong.
         "path": "%s/%s" % (usrdir, binary.name) if usrdir else binary.name,
         "size": 0,
         "state": UNKNOWN,
@@ -987,9 +699,6 @@ def _binary_record(spec, binary, usrdir, files, source, title_id):
     raw = header_bytes(record)
     if raw is not None:
         header = read_self_header(raw)
-        # A decrypted ELF left in the game folder is the one case where the
-        # patched instruction can actually be read, and only when the whole
-        # file was captured rather than its head.
         if (header.get("kind") == "elf" and isinstance(size, int)
                 and len(raw) >= size > 0):
             answer = decrypted_state(raw, spec.key)
@@ -1019,20 +728,12 @@ def _title_record(artefact_set, spec, entry, title_id):
     folder = entry.get("folder") or ""
     name = entry.get("name") or ""
     location = "/" + "/".join(part for part in (device, folder, name) if part)
-    # Where the game itself sits and where the files the fix patches sit are
-    # two different places, and only the second is a folder this tool can list.
-    # An inventory row can be a disc image, so it is never turned into one.
     records = installed_titles(artefact_set)
     installed = installed_entry(spec, records, title_id)
     if installed is not None and not title_id:
         title_id = (installed.get("title_id") or "").upper()
     usrdir = GAME_DIR % title_id if title_id else ""
     files, source = collected_usrdir(artefact_set, title_id, spec)
-    # Three answers, and the third one is the ordinary one. The files the fix
-    # patches arrive with the title update, so a game that has never been run
-    # online has none of them and there is nothing to patch yet. That is not
-    # the same as not having looked, which is what a report with no listing of
-    # /dev_hdd0/game at all means, so the two are kept apart.
     if files is not None:
         update_state = INSTALLED
     elif records is not None:
@@ -1043,10 +744,6 @@ def _title_record(artefact_set, spec, entry, title_id):
         "fix_key": spec.key,
         "title_id": title_id or "",
         "title": spec.title,
-        # Recognised is not verified. Anything quoting the states below has to
-        # be able to say which of the two this install is, because the
-        # reference figures they are read against belong to the verified
-        # releases and to no others.
         "verified": is_verified(spec, title_id),
         "location": location,
         "install_kind": entry.get("kind") or "",
@@ -1055,9 +752,6 @@ def _title_record(artefact_set, spec, entry, title_id):
         "update_state": update_state,
         "repo": spec.repo,
         "advice": spec.advice,
-        # Nothing per file when the title update is not installed: naming three
-        # files and their state would say they are somewhere, and they are not
-        # anywhere yet.
         "binaries": [] if update_state == NO_UPDATE else
                     [_binary_record(spec, binary, usrdir, files, source,
                                     title_id)
@@ -1074,7 +768,6 @@ def _title_record(artefact_set, spec, entry, title_id):
 
 
 def patch_state(artefact_set):
-    """The patches/patch-state.json payload. Never raises."""
     payload = {"schema_version": SCHEMA_VERSION, "titles": [],
                "notes": [NO_KEYS], "games_collected": False}
     try:
@@ -1099,9 +792,6 @@ def patch_state(artefact_set):
             record["matched_by"] = how
             if how == "name":
                 record.setdefault("note", "")
-                # Saying the title update "is not known" in front of a record
-                # that goes on to say no title update is installed reads as a
-                # contradiction, so only the part that is still true is said.
                 unknowns = ("the region and title update are not known"
                             if record.get("update_state") != NO_UPDATE
                             else "which region this copy is cannot be said")
@@ -1123,14 +813,11 @@ def patch_state_json(artefact_set):
 
 
 def record_into(artefact_set):
-    """Write the payload into the set under its reserved name."""
     payload = patch_state(artefact_set)
     artefact_set.put(ARTEFACT_NAME,
                      json.dumps(payload, indent=2, sort_keys=True))
     return payload
 
-
-# --- findings --------------------------------------------------------------
 
 FREEZE = {
     "bo2": ("Black Ops II freezes the whole console when a PSN session becomes "
@@ -1143,11 +830,6 @@ FREEZE = {
 
 
 def findings(artefact_set):
-    """Findings for the rules and report layers. Never raises.
-
-    One finding per fix rather than one per install, because a console with the
-    same game in a folder and in an image has one problem and not two.
-    """
     out = []
     try:
         payload = patch_state(artefact_set)
@@ -1164,7 +846,6 @@ def findings(artefact_set):
 
 
 def _collect(records, wanted):
-    """Every affected binary across every install of one title in a state."""
     out = []
     for record in records:
         for binary in record.get("binaries", []):
@@ -1174,7 +855,6 @@ def _collect(records, wanted):
 
 
 def _named(binaries):
-    """File names, in the order the fix lists them, without repeats."""
     out = []
     for binary in binaries:
         if binary["name"] not in out:
@@ -1292,7 +972,6 @@ def _fix_findings(spec, records):
 
 
 def _unresolved_reason(binaries):
-    """Why nothing could be said, in the words of the commonest case."""
     if all("was not listed" in (binary["headline"] or "")
            for binary in binaries):
         return ("the folder the fix patches was not listed, so it is not even "

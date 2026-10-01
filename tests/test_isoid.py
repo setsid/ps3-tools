@@ -1,12 +1,3 @@
-"""Identification by ranged read, entirely offline.
-
-Nothing here opens a socket to anything but 127.0.0.1, and the only server it
-talks to is the mock in tests/mock_webman.py. The images come from
-tests/fixtures/iso/make_fixtures.py rather than from disk, because a crafted
-header that says where every field came from is worth more as a fixture than
-an opaque blob.
-"""
-
 import ftplib
 import os
 import sys
@@ -18,9 +9,6 @@ for candidate in (ROOT, HERE, os.path.join(HERE, "fixtures", "iso")):
     if candidate not in sys.path:
         sys.path.insert(0, candidate)
 
-# Imported as top level modules rather than through a tests package: there
-# is an unrelated "tests" package installed on this machine, and a regular
-# package anywhere on the path beats a namespace one in the repo.
 import make_fixtures                                          # noqa: E402
 from ps3diag import isoid, isoreader                          # noqa: E402
 from ps3diag.artefacts import ArtefactSet                     # noqa: E402
@@ -39,8 +27,6 @@ def entry(name, device="dev_hdd0", folder="PS3ISO", size=0, kind="file"):
 
 
 class CountingRead:
-    """A read_range over a buffer that remembers what was asked for."""
-
     def __init__(self, data):
         self.data = data
         self.calls = []
@@ -55,10 +41,7 @@ class CountingRead:
                    for offset, length in self.calls)
 
 
-# --- the pure parsers ------------------------------------------------------
-
 class ParamSfoTests(unittest.TestCase):
-
     def test_reads_back_what_the_console_writes(self):
         fields, reason = isoid.parse_param_sfo(make_fixtures.param_sfo())
         self.assertIsNone(reason)
@@ -91,7 +74,6 @@ class ParamSfoTests(unittest.TestCase):
 
 
 class SystemCnfTests(unittest.TestCase):
-
     def test_boot2_gives_the_title_id(self):
         fields = isoid.parse_system_cnf(make_fixtures.PS2_SYSTEM_CNF)
         self.assertEqual(fields["BOOT2"], "cdrom0:\\SLUS_217.82;1")
@@ -108,10 +90,7 @@ class SystemCnfTests(unittest.TestCase):
         self.assertIsNone(isoid.title_id_from_boot(None))
 
 
-# --- walking an image ------------------------------------------------------
-
 class WalkTests(unittest.TestCase):
-
     def test_ps3_bridge_image(self):
         identity = isoid.identify_bytes(make_fixtures.build_ps3_bridge())
         self.assertEqual(identity.method, "param_sfo")
@@ -169,10 +148,7 @@ class WalkTests(unittest.TestCase):
         self.assertLess(counter.bytes_returned, 64 * 1024)
 
 
-# --- the driver ------------------------------------------------------------
-
 class DriverTests(unittest.TestCase):
-
     def build(self, files, **kwargs):
         reader = isoreader.BytesReader(files)
         entries = [entry(os.path.basename(path),
@@ -191,7 +167,6 @@ class DriverTests(unittest.TestCase):
             "name", "opened", "device", "folder", "path", "size", "method",
             "title_id", "title", "app_version", "category", "region",
             "bytes_read", "name_mismatch", "reason"]))
-        # It was read to a conclusion, so the caller may act on the answer.
         self.assertTrue(row["opened"])
         self.assertEqual(row["method"], "param_sfo")
         self.assertEqual(row["title_id"], "BLES01428")
@@ -278,8 +253,6 @@ class DriverTests(unittest.TestCase):
             ftp_reader.read("/dev_flash/vsh/etc/version.txt", 0, 16)
 
 
-# --- against the mock console ---------------------------------------------
-
 def connector(port):
     def connect():
         ftp = ftplib.FTP()
@@ -290,8 +263,6 @@ def connector(port):
 
 
 class MockConsoleTests(unittest.TestCase):
-    """The whole path: FTP, REST, RETR, abort, parse. 127.0.0.1 only."""
-
     def setUp(self):
         self.image = make_fixtures.build_ps3_bridge(pad_to=4 * 1024 * 1024)
         self.ps2 = make_fixtures.build_ps2(pad_to=2 * 1024 * 1024)
@@ -327,7 +298,6 @@ class MockConsoleTests(unittest.TestCase):
         self.assertIn("REST", verbs)
         self.assertIn("RETR", verbs)
         self.assertGreater(reader.aborted, 0)
-        # Nothing that changes anything was ever sent.
         self.assertEqual(set(verbs) - {"USER", "PASS", "TYPE", "PASV", "REST",
                                        "RETR", "SIZE", "QUIT", "LIST"}, set())
 
@@ -335,7 +305,6 @@ class MockConsoleTests(unittest.TestCase):
         reader = isoreader.reader_for(self.lister)
         isoreader.identify_isos(self.entries(), reader)
         self.assertIsNone(self.lister._ftp)
-        # And it is still usable afterwards rather than wedged.
         self.assertEqual(reader.read(PS3_PATH, 0, 16), self.image[:16])
         reader.release()
 
@@ -350,8 +319,6 @@ class MockConsoleTests(unittest.TestCase):
 
 
 class SampleSetTests(unittest.TestCase):
-    """The rows this feature is handed in real life come from a saved set."""
-
     def test_every_iso_in_the_sample_set_produces_a_row(self):
         artefacts = ArtefactSet.from_zip(SAMPLE_ZIP)
         entries = artefacts.game_entries()

@@ -1,15 +1,3 @@
-"""The diagnostic code must have no way to reach the write client.
-
-This is the test that keeps the read-only promise true. ps3diag is what the
-window tells the user cannot write to their console. If anything under it grows
-an import of the patcher, that promise quietly stops being true, and nobody
-finds out from reading the code because the import would be three modules away.
-
-Checked two ways: statically, by walking every import in the package with ast,
-and dynamically, by importing the whole of ps3diag in a clean interpreter and
-asserting the patching modules never got loaded.
-"""
-
 import ast
 import os
 import subprocess
@@ -55,9 +43,6 @@ class Statically(unittest.TestCase):
         self.assertEqual(offences, [], "\n".join(offences))
 
     def test_the_domain_does_not_import_the_application_at_all(self):
-        # Not even titles.py. The domain predates this application and has to
-        # stay usable without it; an import the other way would make the
-        # layering diagram a lie.
         offences = []
         for path in domain_modules():
             for name in imported_names(path):
@@ -68,14 +53,6 @@ class Statically(unittest.TestCase):
 
 
 class TheDiagnosticScreen(unittest.TestCase):
-    """The screen is diagnostic code too, and the same rule applies to it.
-
-    The domain check above cannot see this one: the screen lives under
-    ps3tools, which is allowed to import ps3tools.patching in general. It is
-    this particular module that must not, because it is the one the window
-    labels as read-only.
-    """
-
     PATH = os.path.join(ROOT, "ps3tools", "screens", "diagnostics.py")
 
     @unittest.skipUnless(os.path.exists(PATH), "diagnostics screen not written")
@@ -124,8 +101,5 @@ class AtRunTime(unittest.TestCase):
 
 class TheOtherDirectionIsFine(unittest.TestCase):
     def test_the_patcher_may_use_the_domain(self):
-        # Stated as a test so nobody "fixes" the rule by making it symmetric.
-        # The application is allowed to depend on the domain. That is the
-        # direction the arrow points.
         from ps3tools import titles
         self.assertTrue(titles.KNOWN_TITLE_IDS)

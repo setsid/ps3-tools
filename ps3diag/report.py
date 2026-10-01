@@ -1,16 +1,3 @@
-"""summary.txt, manifest.json and the zip they go in.
-
-summary.txt is the deliverable. The assumption behind the whole tool is that the
-person who ends up reading this has been sent one file by someone who does not
-know what any of it means, so the digest has to answer the obvious questions
-without the reader unzipping anything: what console is this, what is it running,
-what is on it, how hot is it, and what could not be collected.
-
-Redaction happens here rather than in the collectors, at the single point where
-text becomes a file. Anything written into the zip goes through it, which is
-easier to be sure of than seven collectors each remembering.
-"""
-
 import csv
 import io
 import json
@@ -31,8 +18,6 @@ STATUS_WORDS = {
     "skipped": "skipped",
 }
 
-# Printed under the temperatures. A PS3 idles in the fifties and the thermal
-# cutout is at 85, so the figure only means something next to those.
 TEMPERATURE_NOTE = (
     "For reference: a healthy PS3 idles around 50-60 C and runs 65-75 C in a "
     "game. Sustained readings above 80 C mean the fan, the vents or the thermal "
@@ -53,12 +38,8 @@ def timestamp_name(when=None):
 
 
 def _wrap(text, width=76, indent="  "):
-    """Folded to a fixed width. summary.txt is read in Notepad as often as not,
-    which does not wrap, so a long line is a line nobody reads the end of."""
     if not text:
         return []
-    # Hyphens and long words are left alone so that a repository URL in a
-    # suggested fix stays one clickable, copyable string.
     return textwrap.wrap(text, width=width, initial_indent=indent,
                          subsequent_indent=indent, break_on_hyphens=False,
                          break_long_words=False) or [indent + text]
@@ -75,8 +56,6 @@ def _fmt(value):
 
 
 class Line:
-    """Two column layout used all through the digest."""
-
     def __init__(self, width=22):
         self.width = width
         self.rows = []
@@ -93,13 +72,6 @@ class Line:
 
 
 def build_summary(artefacts, findings=(), broken_rules=()):
-    """The digest, rendered from an ArtefactSet.
-
-    Rendered from the set rather than from a live run on purpose: the same
-    function produces the summary for a console sitting on the desk and for a
-    zip somebody emailed, so re-analysing an old dump gives a real report rather
-    than a second-class one.
-    """
     out = []
     add = out.append
 
@@ -133,8 +105,6 @@ def build_summary(artefacts, findings=(), broken_rules=()):
             "compared.")
     add("")
 
-    # Findings lead. Somebody who reads only the first screen of this file
-    # should already know whether anything is wrong.
     out.extend(_findings_section(findings, broken_rules))
 
     add("WHAT WAS COLLECTED")
@@ -166,7 +136,6 @@ def build_summary(artefacts, findings=(), broken_rules=()):
 
 
 def _findings_section(findings, broken_rules=()):
-    """The part that answers the question rather than describing the console."""
     findings = [normalise(item) for item in findings or ()]
     out = _section("WHAT THIS LOOKS LIKE")
     if not findings:
@@ -211,7 +180,6 @@ def _findings_section(findings, broken_rules=()):
 
 
 def _iso_identity_section(artefacts):
-    """Present only when the ISO identification pass ran."""
     data = artefacts.json("games/iso-identity.json")
     if not data or not data.get("isos"):
         return []
@@ -496,19 +464,6 @@ def _crash_section(artefacts):
 
 
 def _accounts_section(artefacts):
-    """Who has a folder under /dev_hdd0/home, and who has an np_cache.dat.
-
-    Printed rather than left in facts.json because it is the answer to a
-    question somebody is asking while they read this file: the Black Ops 1 fix
-    said no account had np_cache.dat, and this is the line that either agrees
-    with it or shows it was wrong.
-
-    Every line here says "account" where the console would say "user". The
-    online ID rule in redaction.py treats a bare "user" as a label and replaces
-    the word after it, so "2 user folders" reached the zip as "2 user
-    [ONLINE-ID-eaabbc2b]s". Summaries are redacted on the way in and this
-    section has to survive that, so it avoids the word.
-    """
     status = _status(artefacts, "accounts")
     facts = _facts(artefacts, "accounts")
     out = _section("ACCOUNTS ON THIS CONSOLE")
@@ -637,8 +592,6 @@ def _files_section(artefacts):
 
 
 def inventory_csv(artefacts):
-    """Every title as a row. CSV because the names are full of commas and
-    ampersands and a spreadsheet is where a long list belongs."""
     folders = artefacts.game_folders()
     if not folders:
         return ""
@@ -687,12 +640,6 @@ def findings_payload(findings, broken_rules):
 
 def write_zip(artefacts, directory, findings=(), broken_rules=(), name=None,
               include_identifiers=None):
-    """Builds the zip and returns its path.
-
-    Everything written goes through redact() on the way in, including the
-    summary and the manifest, so there is one place to be sure about rather
-    than several.
-    """
     os.makedirs(directory, exist_ok=True)
     path = os.path.join(directory, f"{name or timestamp_name()}.zip")
     if include_identifiers is None:

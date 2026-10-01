@@ -1,19 +1,3 @@
-"""The application frame: window, navigation, connection bar, status area.
-
-Owns no domain logic. It knows how to show screens, how to get between them
-without losing anyone's work, and where the console's address is kept. What any
-of that means to a PS3 is somebody else's module.
-
-Two rules from the published interface show up repeatedly below:
-
-  * Nothing here calls ps3diag on the GUI thread. The one thing this file does
-    reach a console for -- the Check button -- goes through Services.submit.
-  * The connection bar shows `connection` and never `scan`. A subnet search
-    that found nothing says nothing at all about an address somebody typed in
-    by hand, and the old window's habit of colouring the whole status area red
-    on that basis is the bug this shell exists to stop repeating.
-"""
-
 import base64
 import importlib
 import ipaddress
@@ -47,8 +31,6 @@ from ps3diag.transport import HttpProbe, tcp_open
 
 from .. import APP_NAME, FULL_NAME, PROJECT_URL, VENDOR, VERSION, crashreport
 from . import consolestats, icons, registry, widgets
-# Re-exported: the line it formats is drawn on the strip now,
-# and callers here still reach for it through this module.
 from .consolestats import relative_time  # noqa: F401
 from .launcher import Launcher
 from .screen import ConnectionState, Services
@@ -56,30 +38,12 @@ from .theme import AppTheme, menu_palette, qt_palette, stylesheet
 from .updatebanner import UpdateBanner
 from .widgets import StatusDot
 
-#: Long enough for a console that has been asleep to wake up and answer, short
-#: enough that a wrong address does not look like a hang.
 CHECK_TIMEOUT = 8.0
 
-#: How long an address gets to accept a connection on port 80.
-#:
-#: This was 0.4s, which is the number that makes a whole /24 finish while the
-#: user is still watching, and it is too short to be safe. The first packet to
-#: a console that has not been spoken to yet waits on an ARP exchange, and a
-#: PS3 on Wi-Fi with power saving on can take most of a second to answer it --
-#: while the Check button, which reaches the same console at a typed address,
-#: allows eight. A search that times out before the console replies reports
-#: exactly the same empty answer as a search of the wrong network, which is
-#: why this is the first thing to raise when Find comes back with nothing.
-#: 64 addresses are in flight at once, so a whole /24 is four rounds of this.
 SCAN_CONNECT_TIMEOUT = 1.0
 
-#: Only the handful of addresses that accepted a connection are fetched, so
-#: this can afford to be patient. A console part way through a transfer is
-#: slow to draw its own front page.
 SCAN_FETCH_TIMEOUT = 4.0
 
-#: Either may be overridden from the settings file, for a network where the
-#: defaults are still not enough, without a rebuild.
 CHECK_LABEL = "Check IP"
 CHECK_HINT = ("Ask the console at this address whether it is there and "
               "running webMAN.")
@@ -92,9 +56,6 @@ SCAN_FETCH_TIMEOUT_KEY = "scan_fetch_timeout"
 
 
 def _timeout(settings, key, default):
-    """A timeout from the settings file, or the default. Never raises, and
-    never returns something daft: a nought in that file must not turn the
-    search into a loop that answers nothing."""
     try:
         value = float((settings or {}).get(key, default))
     except (TypeError, ValueError):
@@ -103,11 +64,8 @@ def _timeout(settings, key, default):
 
 
 def _seconds(value):
-    """A number of seconds with the right noun on the end of it."""
     return f"{value:g} second" + ("" if value == 1 else "s")
 
-#: Slide and fade. Long enough to read as movement, short enough that nobody
-#: navigating quickly is ever waiting for it.
 TRANSITION_MS = 200
 
 HOME_KEY = "__home__"
@@ -129,29 +87,14 @@ CONNECTION_WORDS = {
 }
 
 
-# --- settings --------------------------------------------------------------
-
-#: Beside the exe, falling back to per-user, which is what ps3diag.config
-#: already works out. Its own load/save filter to the diagnostic tool's keys,
-#: so the shell keeps a file of its own in the same two places rather than
-#: quietly losing every setting a screen stores.
-# Named after the exe rather than after the display name, so a
-# user looking at the folder can see which program owns it.
 SETTINGS_FILE = "ps3-tools.json"
 
 
 def settings_paths():
-    """Where the shell's settings may be. config decides, not this module.
-
-    It used to look beside the exe first. See ps3diag.config: that cost people
-    their saved address whenever the exe moved or sat somewhere unwritable.
-    """
     return config.candidate_paths(SETTINGS_FILE)
 
 
 def load_settings():
-    # Moves a file left beside the exe by an older version, so an upgrade
-    # keeps the saved address and the remembered game lists.
     config.migrate(SETTINGS_FILE)
     for path in settings_paths():
         try:
@@ -162,14 +105,10 @@ def load_settings():
         if isinstance(stored, dict):
             stored["_path"] = path
             return stored
-    # First run of the new shell on a machine that has run the old diagnostic
-    # tool: the address it remembered is still the right one.
     return {"host": config.load().get("ip", "")}
 
 
 def save_settings(settings):
-    """Returns the path written, or None. Never raises: failing to remember a
-    window size is not worth interrupting anything over."""
     payload = {}
     for key, value in settings.items():
         if key.startswith("_"):
@@ -177,8 +116,6 @@ def save_settings(settings):
         try:
             json.dumps(value)
         except (TypeError, ValueError):
-            # One screen storing something unserialisable must not cost every
-            # other screen its settings.
             continue
         payload[key] = value
     for path in settings_paths():
@@ -192,40 +129,18 @@ def save_settings(settings):
     return None
 
 
-# --- screen discovery ------------------------------------------------------
-
-#: The screens this build is known to ship. Enumeration is still the way a new
-#: tool arrives from a source checkout, but pkgutil walks a directory and a
-#: onefile exe has no directory to walk: the modules live in an archive, so
-#: iter_modules finds nothing there and nothing registers itself.
-#:
-#: This is not why the home screen came back empty after a visit to a tool --
-#: that was the launcher measuring its card grid while the cards were still
-#: hidden, and is fixed in launcher.py -- but it is a real hazard of its own
-#: and the belt to the build's braces, which now names the same modules to
-#: PyInstaller as hidden imports. _bundled_screens() below names them in real
-#: import statements as well, because the exe build's import analysis cannot
-#: follow a module name assembled at run time.
 KNOWN_SCREEN_MODULES = ("about", "diagnostics", "gameupdates",
                         "installpkg", "monitor", "patcher", "saves",
                         "transfer")
 
 
 def _bundled_screens():
-    """Never called. It exists to be read by PyInstaller, which follows import
-    statements and not strings; without it the screen modules are absent from
-    the exe rather than merely undiscovered in it."""
     from ..screens import (about, diagnostics, gameupdates,  # noqa: F401
                            installpkg, monitor, patcher, saves, transfer)
     return (about, diagnostics, patcher)
 
 
 def _discover_screen_modules(package):
-    """Module names under the screens package, enumerated where that works.
-
-    Returns (names, enumerated). enumerated is False when the environment
-    cannot be walked, which is the frozen build.
-    """
     try:
         found = [info.name for info in pkgutil.iter_modules(
             list(getattr(package, "__path__", [])))
@@ -236,12 +151,6 @@ def _discover_screen_modules(package):
 
 
 def load_screen_modules():
-    """Import every module under ps3tools.screens so it can register itself.
-
-    Enumerated first, so a new tool is a new file. A module that fails to
-    import is reported and stepped over: one broken screen must not take the
-    other three down with it.
-    """
     problems = []
     try:
         package = importlib.import_module("ps3tools.screens")
@@ -257,8 +166,6 @@ def load_screen_modules():
         try:
             importlib.import_module(full)
         except ModuleNotFoundError as exc:
-            # A name from the fallback list that this build genuinely does not
-            # carry is not worth complaining about; anything else is.
             if name in discovered or exc.name != full:
                 problems.append(f"{name} could not be loaded: {exc}")
         except Exception as exc:
@@ -271,13 +178,8 @@ def load_screen_modules():
     return problems
 
 
-# --- chrome pieces ---------------------------------------------------------
-
 def _chevron(colour, size=14):
-    """A left pointing chevron, painted. Not an emoji and not an icon font:
-    both are a font substitution away from a box, and this has to survive a
-    Windows machine with nothing installed on it."""
-    ratio = 2  # Twice the pixels, same coordinates: crisp on a HiDPI display.
+    ratio = 2
     pixmap = QPixmap(size * ratio, size * ratio)
     pixmap.setDevicePixelRatio(ratio)
     pixmap.fill(Qt.GlobalColor.transparent)
@@ -298,48 +200,30 @@ def _chevron(colour, size=14):
 
 
 def back_arrow_icon(colour, dim_colour, size=14):
-    """The arrow in both the states the button has: enabled, and greyed while
-    a screen is busy."""
     icon = QIcon(_chevron(colour, size))
     icon.addPixmap(_chevron(dim_colour, size), QIcon.Mode.Disabled)
     return icon
 
 
-#: The three flat colours in logo.png. The blue is the brand and is left
-#: alone; the two neutrals are drawn for a dark background and have to be
-#: turned round for a light one, or "PS3" is near enough invisible on white.
 LOGO_BLUE_EXCESS = 60
 
 
-#: How tall the wordmark is drawn. The chrome bar is 59 pixels tall, so this
-#: fills it with a little air above and below. Scaling the whole 390 pixel
-#: file down to the height of one line of text was what made it illegible:
-#: most of that height is space above and below the drawing.
-#: How long shutdown waits for workers to notice they were cancelled. Long
-#: enough for a poll or a block read to come round, short enough that nobody
-#: watches a window refuse to close.
 SHUTDOWN_WAIT_MS = 4000
 
 BRAND_LOGO_HEIGHT = 44
 
-#: The three bands of logo.png, in its own pixels, measured off the file.
-#: Cropping to them is what stops the empty margin eating the height.
-LOGO_CHEVRONS = (40, 64, 260, 260)          # left, top, right, bottom
-LOGO_WORDMARK = (340, 74, 949, 176)         # "PS3 Tools"
-LOGO_BYLINE = (340, 217, 586, 269)          # "by setsid"
+LOGO_CHEVRONS = (40, 64, 260, 260)
+LOGO_WORDMARK = (340, 74, 949, 176)
+LOGO_BYLINE = (340, 217, 586, 269)
 
-#: The space between the chevrons and the wordmark, as drawn.
 LOGO_GAP = 81
 
-#: How tall "by setsid" has to come out before it is worth drawing. Below
-#: this it is a grey smudge, so the mark is built without it instead.
 LOGO_BYLINE_MIN = 13
 
 LOGO_FILE = "logo.png"
 
 
 def brand_logo_path():
-    """Where the wordmark lives, bundled or in a checkout. "" if absent."""
     for base in (config.bundle_dir(), config.app_dir()):
         candidate = os.path.join(base, LOGO_FILE)
         if os.path.isfile(candidate):
@@ -348,20 +232,6 @@ def brand_logo_path():
 
 
 class BrandLogo(QLabel):
-    """The wordmark in the top left, as a link to the project.
-
-    The file is one flat-coloured PNG. Rather than ship a second copy for the
-    light palette, the neutral pixels have their lightness turned round and the
-    blue is left as it is: the light grey of "PS3" becomes a dark grey, "by
-    setsid" stays the quieter of the two, and the blue stays the blue. Anti-
-    aliased edges come out right because the rule is applied to every pixel
-    rather than to a list of exact colours.
-
-    Recolouring happens after scaling, on a few thousand pixels rather than on
-    the half million in the source, so a theme change is not something anybody
-    waits for.
-    """
-
     def __init__(self, path, url, height, parent=None):
         super().__init__(parent)
         self.url = url
@@ -401,13 +271,6 @@ class BrandLogo(QLabel):
         return image
 
     def _laid_out(self, tall):
-        """The drawing to scale, with or without the byline.
-
-        The file has the byline under the wordmark and the chevrons spanning
-        both, so the byline cannot simply be cropped off the bottom without
-        taking half the chevrons with it. The two parts are laid out again
-        instead, which also lets the gap between them stay as drawn.
-        """
         full = self._cropped(_union(LOGO_CHEVRONS, LOGO_WORDMARK,
                                     LOGO_BYLINE))
         byline_height = (LOGO_BYLINE[3] - LOGO_BYLINE[1])
@@ -440,24 +303,11 @@ class BrandLogo(QLabel):
 
 
 def _union(*boxes):
-    """The smallest box holding all of them."""
     return (min(box[0] for box in boxes), min(box[1] for box in boxes),
             max(box[2] for box in boxes), max(box[3] for box in boxes))
 
 
 def _invert_neutrals(image):
-    """Turn the grey pixels round in place. The blue ones are left alone.
-
-    "Grey" is decided by how much more blue a pixel has than its red and green,
-    which separates the brand blue from both neutrals cleanly and keeps working
-    through the anti-aliased edges where a colour match would not.
-
-    Lightness is what is turned round, not each channel on its own: the light
-    grey is very slightly warm, and inverting its channels gives a brown rather
-    than the dark grey it is supposed to become. The two neutrals keep their
-    order either way -- "PS3" stays the stronger of the two and "by setsid" the
-    quieter -- which is the whole point of not simply painting both one colour.
-    """
     for y in range(image.height()):
         for x in range(image.width()):
             pixel = image.pixelColor(x, y)
@@ -472,13 +322,6 @@ def _invert_neutrals(image):
 
 
 class LinkLabel(QLabel):
-    """Text that behaves like a link and looks like one.
-
-    The system browser rather than anything embedded: this program has no
-    business rendering a web page, and the user's own browser is the only one
-    they have already decided to trust.
-    """
-
     def __init__(self, text, url, parent=None):
         super().__init__(text, parent)
         self.url = url
@@ -509,25 +352,14 @@ class LinkLabel(QLabel):
         self.setFont(font)
 
 
-# --- connection bar --------------------------------------------------------
-
-#: Kept for the window's own use; the ranking itself lives in ps3diag so the
-#: same rules apply wherever the search is driven from.
 VIRTUAL_SUBNETS = discovery.VIRTUAL_SUBNETS
 
 
 def _private_address(addresses):
-    """The single address most likely to share a wire with the console.
-
-    Thin now: the adapter carrying the default route wins, and everything
-    below that is ranked in discovery. Kept because a caller that genuinely
-    wants one answer should not have to unpack a list of them.
-    """
     return discovery.preferred_address(addresses)
 
 
 def _listed(items):
-    """Items as English: "a", "a and b", "a, b and c"."""
     items = [item for item in items if item]
     if len(items) < 2:
         return items[0] if items else ""
@@ -535,7 +367,6 @@ def _listed(items):
 
 
 def _networks_label(addresses):
-    """The searched networks, as a sentence fragment: "a/24, b/24 and c/24"."""
     networks = []
     for address in addresses:
         network = _subnet_label(address)
@@ -545,7 +376,6 @@ def _networks_label(addresses):
 
 
 def _subnet_label(address):
-    """The /24 an address sits in, written the way the search reads it."""
     try:
         network = ipaddress.ip_network(f"{address}/24", strict=False)
     except ValueError:
@@ -554,9 +384,6 @@ def _subnet_label(address):
 
 
 class CandidateDialog(QDialog):
-    """Which of these is yours. Only ever shown when the search found more
-    than one thing that looks like a console."""
-
     def __init__(self, candidates, parent=None):
         super().__init__(parent)
         self.setWindowTitle("More than one PS3 answered")
@@ -594,13 +421,6 @@ class CandidateDialog(QDialog):
 
 
 class AnimatedTick(QWidget):
-    """A tick that draws itself on. Shown for a moment when a console answers.
-
-    Painted rather than an icon swap, because the point of it is the drawing:
-    something happened, it worked, and the window is about to get out of the
-    way. A static tick appearing and vanishing reads as a flicker.
-    """
-
     finished = Signal()
 
     def __init__(self, colour, size=72, parent=None):
@@ -638,8 +458,6 @@ class AnimatedTick(QWidget):
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
         painter.setPen(pen)
-        # The ring first, then the tick inside it, so the two halves of the
-        # animation read as one movement.
         inset = pen.widthF()
         box = QRectF(inset, inset, side - inset * 2, side - inset * 2)
         ring = min(1.0, self._progress / 0.6)
@@ -668,14 +486,6 @@ class AnimatedTick(QWidget):
 
 
 class Spinner(QWidget):
-    """A turning arc, for the moments there is nothing to measure.
-
-    The search has no total worth showing -- it is a sweep of a subnet whose
-    size the user does not care about -- so this says "still going" and the
-    label beside it says what it is doing. It only runs while it is visible:
-    an animation ticking away behind a closed dialog is wasted work.
-    """
-
     def __init__(self, colour, size=18, parent=None):
         super().__init__(parent)
         self._colour = colour
@@ -709,8 +519,6 @@ class Spinner(QWidget):
         super().hideEvent(event)
 
     def closeEvent(self, event):
-        # A looping animation still running while its widget is destroyed is
-        # a way to take the process with it.
         self._animation.stop()
         super().closeEvent(event)
 
@@ -724,21 +532,10 @@ class Spinner(QWidget):
         painter.setPen(pen)
         inset = pen.widthF()
         box = QRectF(inset, inset, side - inset * 2, side - inset * 2)
-        # Three quarters of a circle, turning. A full ring would not read as
-        # moving at all.
         painter.drawArc(box, -self._angle * 16, 270 * 16)
 
 
 class FirstRunDialog(QDialog):
-    """Shown once, on a start with no console address saved.
-
-    It drives the connection bar rather than talking to the network itself:
-    one Find, one Check and one address field in this program, wherever they
-    are pressed from. Dismissing it leaves the application exactly as it was
-    before it existed, with no console and every screen still reachable.
-    """
-
-    #: How long the tick stays up once it has drawn itself.
     LINGER_MS = 700
 
     def __init__(self, bar, theme, parent=None):
@@ -751,16 +548,8 @@ class FirstRunDialog(QDialog):
         self.setModal(True)
         self.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        # Without this the window still paints its own square behind the
-        # stylesheet's rounded rectangle, and the corners show up as four
-        # darker notches.
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
 
-        # The window itself is transparent and an inner frame carries the
-        # rounded background. Rounding the window directly leaves it painting
-        # its own square behind the corners, which showed as four darker
-        # notches; making the window transparent on its own leaves the body
-        # transparent too and only the buttons visible.
         shell = QVBoxLayout(self)
         shell.setContentsMargins(0, 0, 0, 0)
         self.body = QFrame(self)
@@ -822,8 +611,6 @@ class FirstRunDialog(QDialog):
         self.find_button.clicked.connect(self._on_find)
         column.addWidget(self.find_button)
 
-        # The same two things the bar at the top shows while it searches: a
-        # sign that it is still going, and what it is doing.
         busy = QHBoxLayout()
         busy.setSpacing(8)
         busy.addStretch(1)
@@ -854,8 +641,6 @@ class FirstRunDialog(QDialog):
         self._bar.connection.changed.connect(self._on_connection)
         self._on_connection()
 
-    # -- driving the one connection bar there is
-
     def _on_find(self):
         self.status.setText("Looking for a console on this network.")
         self.spinner.show()
@@ -880,10 +665,6 @@ class FirstRunDialog(QDialog):
         self.find_button.setEnabled(not busy)
         self.check_button.setEnabled(not busy)
         self.spinner.setVisible(busy)
-        # While it is working, say what it is doing and keep saying it: the
-        # search reports how far through the subnet it is and that is the
-        # whole of what there is to show. The bar at the top shows the same
-        # detail in the same words.
         if busy:
             detail = self._bar.connection.scan_detail
             if detail:
@@ -898,8 +679,6 @@ class FirstRunDialog(QDialog):
         if state == "unreachable" and detail:
             self.status.setText(detail)
         elif self._bar.connection.scan == "none" and detail:
-            # A finished search that found nothing. Its own words say what to
-            # check, and they are better than anything repeated here.
             self.status.setText(detail)
 
     def _succeed(self):
@@ -917,38 +696,18 @@ class FirstRunDialog(QDialog):
         self.tick.start()
 
     def _after_tick(self):
-        # A timer owned by the dialog, not a loose singleShot: if the dialog
-        # is closed or destroyed while the tick is still up, the timer goes
-        # with it rather than firing into something that is no longer there.
         timer = QTimer(self)
         timer.setSingleShot(True)
         timer.timeout.connect(self.accept)
         timer.start(self.LINGER_MS)
 
 
-#: Between the event and how long ago it was. The line is two facts about
-#: one thing rather than a sentence, so it is punctuated as a list.
 EVENT_SEPARATOR = "\u00b7"
 
-#: How often the "4 min ago" on the bar is rewritten. Nothing is fetched on
-#: this tick: it relabels one line and stops.
 AGO_TICK_MS = 30000
 
 
-
-
 class ConnectionBar(QWidget):
-    """The console's address, entered once and shared by every screen.
-
-    The bar owns both questions and keeps them apart. The status pill shows
-    `connection` and `connection_detail` and nothing else. The search of the
-    subnet shows `scan` and `scan_detail`, in its own label beside the Find
-    button, in the dim text colour, always: the old window coloured the whole
-    status area red because a scan found nothing, while a collection from the
-    typed address was working perfectly. A scan that found nothing says
-    nothing at all about an address somebody typed in by hand.
-    """
-
     def __init__(self, services, parent=None):
         super().__init__(parent)
         self.setObjectName("connectionBar")
@@ -966,8 +725,6 @@ class ConnectionBar(QWidget):
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(10)
 
-        # Which console this is. Only shown once there is more than one, so
-        # somebody with a single PS3 never has to think about profiles at all.
         self._console_button = QPushButton(self)
         self._console_button.setObjectName("consoleButton")
         self._console_button.setProperty("flat", True)
@@ -977,8 +734,6 @@ class ConnectionBar(QWidget):
         self._console_button.setMenu(self._console_menu)
         self._console_menu.aboutToShow.connect(self._fill_console_menu)
         self._console_button.clicked.connect(self._console_pressed)
-        # Hidden until it has something to say. Painted here rather than left
-        # to the first address change, or it shows blank on the way up.
         self._console_button.hide()
         row.addWidget(self._console_button)
 
@@ -1018,25 +773,12 @@ class ConnectionBar(QWidget):
 
         row.addStretch(1)
 
-        # The right-hand side: what this console is running, how much room it
-        # has left, and the last thing that finished. Each one is drawn only
-        # once there is something to draw, so a console that has not answered
-        # leaves this side of the bar empty rather than full of gaps.
-
-        # The detail is where "check the PS3 is switched on" lives, so it gets
-        # a line of its own rather than being elided into uselessness beside
-        # everything else. The bar is only that tall when there is something
-        # to say.
         self._detail_label = QLabel("", self)
         self._detail_label.setObjectName("dim")
         self._detail_label.setWordWrap(True)
         self._detail_label.setVisible(False)
         column.addWidget(self._detail_label)
 
-        # The search gets a label of its own, under the button that starts it
-        # and separate from everything the status pill says. It is dim in
-        # every state it has, including failure: this line is never allowed to
-        # look like a verdict on the address in the box.
         self._scan_label = QLabel("", self)
         self._scan_label.setObjectName("scanHint")
         self._scan_label.setWordWrap(True)
@@ -1044,69 +786,44 @@ class ConnectionBar(QWidget):
         self._scan_label.setAccessibleName("Network search")
         column.addWidget(self._scan_label)
 
-        # The two calls that put a packet on the wire, injected rather than
-        # imported, so the search can be driven end to end by a test without
-        # anything leaving this machine.
         self.scan_connect = None
-        #: Set by tests. None means the real HttpProbe.
         self.check_fetch = None
         self.scan_fetch = None
         self._scan_task = None
         self._scan_networks = ""
 
-        # The right-hand side's state. Nothing is read on the way up: the
-        # bar asks a console only once that console has answered a check.
         self._console_host = ""
         self._console_facts = {}
         self._event = ""
         self._event_at = 0.0
-        # Owned by the bar so it dies with it. It is the only repeating timer
-        # here and it puts nothing on the wire; see tick().
 
         self._connection.changed.connect(self._refresh)
         self._theme.changed.connect(self._refresh)
         self._refresh()
 
-    # -- address field
     @property
     def connection(self):
-        """The shared ConnectionState. Read-only on purpose: everything that
-        changes it goes through this bar's own find/check/set_address."""
         return self._connection
 
     def _address_typed(self, text):
-        # set_host resets the verdict to unknown, which is right: the old
-        # answer described the old address.
         self._connection.set_host(text)
 
     def _check_or_disconnect(self):
-        """One button, two jobs, decided by whether a console is in use."""
         if self._connection.connection == "connected":
             return self.disconnect_console()
         return self.check()
 
     def disconnect_console(self):
-        """Let go of the console so another one can be looked for.
-
-        Nothing is sent: this end simply stops treating the address as live.
-        The address is left in the box, because the usual reason for pressing
-        this is to search for a different console and the old address is the
-        thing somebody wants to see replaced, not something to hunt for again.
-        """
         crashreport.note("disconnected from the console")
         self._connection.set_connection(
             "unknown", "Not connected. Press Find my PS3, or type an address "
                        "and press Check IP.")
         self._connection.set_scan("idle", "")
-        # The next thing anybody does here is type an address or press the
-        # button beside it, so the box is ready for them rather than waiting
-        # to be clicked.
         self._address.setFocus(Qt.OtherFocusReason)
         self._address.selectAll()
         return True
 
     def check(self):
-        """Verify reachability, off the GUI thread."""
         host = self._address.text().strip()
         if not host:
             self._connection.set_connection(
@@ -1120,10 +837,6 @@ class ConnectionBar(QWidget):
         self._connection.set_connection("checking", f"Asking {host}.")
 
         def work(control):
-            # Injectable for the same reason scan_fetch is: a test that drives
-            # this must not put a packet on the network. There is a live
-            # console on this LAN, and Find now runs a check by itself, so a
-            # test feeding it invented addresses would reach for them for real.
             fetch = self.check_fetch
             if fetch is None:
                 response = HttpProbe(host, timeout=CHECK_TIMEOUT).get("/")
@@ -1144,16 +857,12 @@ class ConnectionBar(QWidget):
         if not result:
             return
         if result["host"] != self._connection.host:
-            # The address changed while we were waiting. The answer is about a
-            # console nobody is asking about any more.
             return
         host = result["host"]
         crashreport.note(f"check finished, reachable={bool(result['ok'])}")
         if result["ok"] and looks_like_webman(result["body"]):
             self._connection.set_connection(
                 "connected", f"webMAN answered at {host}.")
-            # One of the two moments something was waited for. The window owns
-            # the panel, so the bar asks it rather than reaching for it.
             window = self.window()
             if hasattr(window, "sweep_status"):
                 window.sweep_status()
@@ -1165,39 +874,21 @@ class ConnectionBar(QWidget):
                 "unreachable", CANNOT_REACH.format(host=host))
 
     def _check_failed(self, message):
-        # HttpProbe turns network trouble into a Response, so reaching here is
-        # a fault in this program rather than in anybody's network.
         crashreport.note("check failed")
         self._connection.set_connection(
             "unreachable",
             f"The check could not be completed: {message}")
 
-    # -- what the console said, on the right of the bar
     def _sync_console(self):
-        """Ask a console that has just answered what it is, off the thread.
-
-        Asked once per console and never retried. The answer is worth two
-        short labels, and a console that will not give it is somebody's games
-        machine being asked the same question again for no gain. It runs after
-        the connection is already made, so nothing here can delay connecting.
-        """
         host = self._connection.host if self._connection.connected else ""
         if host == self._console_host:
             return None
         self._console_host = host
-        # Whatever is up describes the console that was there before.
         self._console_facts = {}
         self._paint_console()
         if not host:
             return None
         if not self.isVisible():
-            # Nobody can see this bar, so nobody is waiting on these two
-            # labels, and the console on the other end is somebody's games
-            # machine. The reading is left owed until showEvent, which is the
-            # same rule the figures on the home screen follow and the same
-            # reason: several tests drive a window that was never shown as far
-            # as connected, using addresses that belong to real machines on
-            # this network.
             self._console_host = ""
             return None
         read = self._read_console
@@ -1208,34 +899,21 @@ class ConnectionBar(QWidget):
             return {"host": host, "facts": read(host) or {}}
 
         task = self.services.submit(work)
-        # finished and nothing else. A failure leaves this side of the bar
-        # empty and says nothing: none of it is worth a word in front of
-        # somebody who has just got their console to answer.
         task.finished.connect(self._console_read)
         return task
 
     def showEvent(self, event):
-        """Take a reading that was owed while there was nobody to see it."""
         super().showEvent(event)
         self._sync_console()
 
     def _read_console(self, host):
-        """What the console says about itself. The seam; tests replace this.
-
-        Runs on a worker and never on the GUI thread. read_console is the same
-        reader the figures on the home screen come from, off the same two
-        pages, so this asks a console for nothing it is not asked elsewhere.
-        """
         try:
             return consolestats.read_console(host)
         except Exception:                                   # noqa: BLE001
-            # A console that will not answer has said nothing, and nothing is
-            # exactly what this side of the bar then shows.
             return {}
 
     def _console_read(self, result):
         if not result or result.get("host") != self._console_host:
-            # The address moved on while the worker was out.
             return
         self._console_facts = result.get("facts") or {}
         self._paint_console()
@@ -1244,15 +922,7 @@ class ConnectionBar(QWidget):
         firmware = consolestats.firmware_text(self._console_facts)
         free = consolestats.free_space_text(self._console_facts)
 
-    # -- the subnet search, which is a different question
     def _scan_targets(self):
-        """(this PC's addresses, the hosts to try). Reads the interface table
-        and the routing table; sends nothing. Overridden in tests.
-
-        A list rather than one address, because a PC with no default route to
-        be found -- or with several -- is better served by searching every
-        plausible subnet than by picking one and reporting failure.
-        """
         interfaces = discovery.local_interfaces()
         addresses = discovery.choose_subnets(interfaces)
         hosts = discovery.scan_hosts(
@@ -1260,8 +930,6 @@ class ConnectionBar(QWidget):
         return addresses, hosts
 
     def find(self):
-        """Search the subnets this PC is attached to for something that
-        answers like webMAN."""
         if self._connection.scan == "scanning":
             return None
         crashreport.note("pressed Find")
@@ -1274,13 +942,9 @@ class ConnectionBar(QWidget):
 
         def work(control):
             addresses, hosts = self._scan_targets()
-            # Older overrides, and the tests that drive one subnet by hand,
-            # hand back a single address rather than a list of them.
             if isinstance(addresses, str):
                 addresses = [addresses] if addresses else []
             addresses = list(addresses)
-            # Read by the progress line, which runs on the GUI thread once the
-            # worker has worked out where it is searching.
             self._scan_networks = _networks_label(addresses)
             if not hosts:
                 return {"problem": (
@@ -1288,15 +952,6 @@ class ConnectionBar(QWidget):
                     "there is nowhere to search. Type the console's address "
                     "in instead.")}
 
-            # What the search actually did, as opposed to what it concluded.
-            # Nothing else can tell "searched the wrong network", "the console
-            # never answered in time" and "something answered but was a
-            # router" apart, and all three come back as no PS3 found.
-            # Hosts, not counts. The search sweeps a second time when the
-            # first found nothing -- the first packet to an address nobody has
-            # spoken to waits on ARP, and a console can miss a short timeout
-            # because of it -- so counting increments would report one console
-            # as two and five addresses as ten.
             tally = {"answered": set(), "fetched": set(), "best": 0,
                      "best_host": ""}
             lock = threading.Lock()
@@ -1347,17 +1002,12 @@ class ConnectionBar(QWidget):
         return task
 
     def cancel_scan(self):
-        """Stop the search at its next address. The worker checks between
-        hosts, so a quarter of a /24 still in flight does not hold the window
-        open while the user is trying to shut it."""
         task, self._scan_task = self._scan_task, None
         if task is not None:
             task.cancel()
         return task
 
     def _scan_progress(self, value):
-        # The worker sends (done, total, answered); older callers, and the
-        # test that drives this by hand, send the pair without the count.
         done, total = value[0], value[1]
         answered = value[2] if len(value) > 2 else 0
         networks = getattr(self, "_scan_networks", "")
@@ -1381,14 +1031,6 @@ class ConnectionBar(QWidget):
         self._connection.set_scan(
             "none" if kind == "none" else "found", message, candidates)
         if kind == "one":
-            # Exactly one console, so fill the address in and check it without
-            # making the user press a second button. Pressing Find is already
-            # a statement that they want this console found and used; leaving
-            # the status on "Not checked" next to an address the program just
-            # discovered reads as though the search failed.
-            #
-            # Only for a single match. Picking one of several is the user's
-            # choice, and _choose handles that case itself.
             self.set_address(candidates[0].address)
             self.check()
         elif kind == "several":
@@ -1396,14 +1038,6 @@ class ConnectionBar(QWidget):
 
     @staticmethod
     def _scan_summary(result):
-        """What the search did, for a search that found nothing.
-
-        Written to be read back over the phone: which networks were
-        searched, how many addresses were tried, how many answered, and whether
-        any of them nearly looked like webMAN. Without this, a search of a
-        Docker bridge and a search of the right network with the console
-        asleep are the same sentence.
-        """
         tally = result.get("tally") or {}
         addresses = result.get("addresses")
         if addresses is None:
@@ -1414,21 +1048,14 @@ class ConnectionBar(QWidget):
                          f"{_subnet_label(addresses[0])}, this PC being "
                          f"{addresses[0]}.")
         elif addresses:
-            # Every subnet is named. "Searched the wrong network" is only
-            # diagnosable if the line says which networks were searched, and
-            # a five-adapter PC searches more than one of them.
             where = _listed(f"{_subnet_label(item)} (this PC {item})"
                             for item in addresses)
             parts.append(f"Searched {result.get('total', 0)} addresses on "
                          f"{where}.")
-        # Sets since the retry sweep landed, but a cached result from an
-        # older run may still hold plain counts, so accept either.
         answered = tally.get("answered", 0)
         answered = len(answered) if isinstance(answered, (set, list)) \
             else answered
         if not answered:
-            # "on it" would be wrong the moment more than one subnet is
-            # searched, and the number searched varies by machine.
             parts.append(
                 "Nothing answered on port 80 within "
                 + _seconds(result.get("connect_timeout",
@@ -1457,34 +1084,21 @@ class ConnectionBar(QWidget):
     def _choose(self, candidates):
         dialog = CandidateDialog(candidates, self)
         if dialog.exec() == QDialog.DialogCode.Accepted and dialog.chosen():
-            # Picking one out of the list is the same statement as a single
-            # match: this is the console. Check it rather than leaving the
-            # status reading "Not checked" beside an address just chosen.
             self.set_address(dialog.chosen())
             self.check()
 
     def _refresh(self):
-        # A console that has just answered can be saved, so the control that
-        # saves it appears now rather than on the next address change.
         self._paint_console_button()
         state = self._connection.connection
         word, token = CONNECTION_WORDS.get(state, ("Not checked", "text_dim"))
         colour = self._theme.colour(token)
         self._dot.set_colour(colour)
-        # It breathes while there is a console on the other end and is still
-        # while there is not, so the one moving thing on the bar means
-        # something rather than being decoration.
         self._dot.set_breathing(state == "connected")
         self._state_label.setText(word)
         self._state_label.setStyleSheet(f"color: {colour};")
         detail = self._connection.connection_detail
         self._detail_label.setText(detail)
         self._detail_label.setVisible(bool(detail))
-        # Once a console is connected the pair become one thing: Check turns
-        # into Disconnect, and Find is refused while a console is in use.
-        # Searching the network for another one while a tool is pointed at this
-        # one is not something anybody means to do, and an address that arrived
-        # by itself halfway through a transfer would be worse than useless.
         connected = state == "connected"
         scanning = self._connection.scan == "scanning"
         busy = state == "checking" or scanning
@@ -1495,11 +1109,9 @@ class ConnectionBar(QWidget):
         self._check_button.setToolTip(
             DISCONNECT_HINT if connected else CHECK_HINT)
         self._check_button.setEnabled(connected or not busy)
-        # Re-polish, or the property change does not repaint.
         self._check_button.style().unpolish(self._check_button)
         self._check_button.style().polish(self._check_button)
 
-        # Never coloured, never merged into the pill above.
         scan_detail = self._connection.scan_detail
         self._scan_label.setText(scan_detail)
         self._scan_label.setVisible(bool(scan_detail))
@@ -1513,12 +1125,8 @@ class ConnectionBar(QWidget):
             self._address.setText(self._connection.host)
             self._address.blockSignals(blocked)
 
-        # The right-hand side follows the connection: a console that has just
-        # answered is asked what it is, and one that has gone takes its
-        # figures with it.
         self._sync_console()
 
-    # -- for tests and for the shell
     def state_text(self):
         return self._state_label.text()
 
@@ -1526,9 +1134,6 @@ class ConnectionBar(QWidget):
         return self._detail_label.text()
 
     def visible_text(self):
-        """Everything the bar is saying about the connection, for anyone
-        checking what it does not say. The search's own line is not part of
-        it, which is the whole point."""
         return " ".join(part for part in
                         (self._state_label.text(), self._detail_label.text())
                         if part)
@@ -1538,9 +1143,6 @@ class ConnectionBar(QWidget):
 
     def set_address(self, host):
         self._address.setText(host)
-        # A saved console answering on a new address is still that console,
-        # so the profile follows it. An address nobody has saved creates
-        # nothing: that is what the Save button is for.
         settings = getattr(self.services, "settings", None)
         if settings is not None and host:
             key = profiles.current_id(settings)
@@ -1548,15 +1150,7 @@ class ConnectionBar(QWidget):
                 profiles.set_host(settings, key, host)
         self._paint_console_button()
 
-    # -- which console
-
     def _paint_console_button(self):
-        """Name the console, or offer to save it.
-
-        Shown as soon as a console answers. It used to appear only once there
-        were two, which left no way to make the second: the menu that adds one
-        was behind a button that needed one to exist.
-        """
         settings = getattr(self.services, "settings", None)
         if settings is None:
             self._console_button.hide()
@@ -1572,8 +1166,6 @@ class ConnectionBar(QWidget):
             self._console_button.setToolTip(
                 "Switch between your consoles, rename this one, or forget it.")
         else:
-            # No menu while there is nothing to choose between: the press
-            # saves rather than opening a list of one thing.
             self._console_button.setText("Save this console")
             self._console_button.setMenu(None)
             self._console_button.setToolTip(
@@ -1581,8 +1173,6 @@ class ConnectionBar(QWidget):
                 "any other.")
 
     def _console_pressed(self):
-        """Save this console, when it is not one yet. The menu handles the
-        rest, and a button with a menu does not reach here at all."""
         settings = getattr(self.services, "settings", None)
         host = self._connection.host
         if settings is None or not host or profiles.named_id(settings, host):
@@ -1592,8 +1182,6 @@ class ConnectionBar(QWidget):
             text=profiles.DEFAULT_NAME)
         if not taken:
             return
-        # It may already have an unnamed profile holding what was remembered
-        # about it. Naming that one keeps the remembered list.
         key = profiles.for_host(settings, host)
         if key:
             profiles.rename(settings, key, name)
@@ -1631,7 +1219,6 @@ class ConnectionBar(QWidget):
         menu.addAction(forget)
 
     def _forget_console(self):
-        """Remove this console and everything remembered about it."""
         settings = getattr(self.services, "settings", None)
         if settings is None:
             return
@@ -1689,15 +1276,7 @@ class ConnectionBar(QWidget):
         self._paint_console_button()
 
 
-# --- navigation ------------------------------------------------------------
-
 class PageHost(QWidget):
-    """Holds one page at a time and animates the change.
-
-    Pages are positioned by hand rather than by a layout because two of them
-    are on screen at once for the length of a transition.
-    """
-
     transition_finished = Signal()
 
     def __init__(self, parent=None):
@@ -1718,12 +1297,6 @@ class PageHost(QWidget):
         return self._group is not None
 
     def set_page(self, widget, forward=True):
-        """Show widget. Returns False if a transition is already running.
-
-        Refusing rather than queueing is deliberate: a second navigation
-        half way through the first leaves two pages animating over each other
-        and the wrong one on top when they stop.
-        """
         if self._group is not None:
             return False
         if widget is self._current:
@@ -1785,14 +1358,11 @@ class PageHost(QWidget):
             self._outgoing.move(0, 0)
             self._outgoing = None
         if self._current is not None:
-            # The effect is removed rather than left at opacity 1: it disables
-            # the widget's own double buffering for as long as it is attached.
             self._current.setGraphicsEffect(None)
             self._current.setGeometry(self.rect())
         self.transition_finished.emit()
 
     def finish_now(self):
-        """Jump to the end of a running transition. Shutdown and tests."""
         if self._group is not None:
             self._group.stop()
             self._settle()
@@ -1803,11 +1373,7 @@ class PageHost(QWidget):
             self._current.setGeometry(self.rect())
 
 
-# --- the window ------------------------------------------------------------
-
 class MainWindow(QMainWindow):
-    """One window. A launcher, the screens, and the state they share."""
-
     NOTICE_MS = 7000
 
     def __init__(self, services, problems=(), parent=None):
@@ -1817,10 +1383,6 @@ class MainWindow(QMainWindow):
         self.theme = services.theme
         self.connection = services.connection
 
-        # Resolved once, here, and drawn from every time after. The registry
-        # is a mutable global, and a window that re-read it on every
-        # navigation would render whatever happened to be in it rather than
-        # the set of tools it started with.
         self._screen_classes = list(registry.screens())
 
         self._screens = {}
@@ -1832,11 +1394,6 @@ class MainWindow(QMainWindow):
         self._notice_timer.timeout.connect(self._restore_status)
 
         self.setWindowTitle(FULL_NAME)
-        # The old default clipped and overlapped the busier screens. No
-        # maximum: a user with the room to spare is welcome to it.
-        # The floor, not the target. Anything below this clips a screen
-        # somewhere, and every screen is built to scroll rather than trap
-        # content when it is squeezed to it.
         self.setMinimumSize(1024, 720)
         self.resize(self._default_size())
 
@@ -1850,9 +1407,6 @@ class MainWindow(QMainWindow):
         self.connection_bar = ConnectionBar(services, self)
         column.addWidget(self.connection_bar)
 
-        # Above the pages and below the bar, hidden until it has news, and
-        # never started from here: constructing a window must not put a
-        # request on the wire, least of all in a test.
         self.update_banner = UpdateBanner(services, self)
         column.addWidget(self.update_banner)
 
@@ -1876,14 +1430,6 @@ class MainWindow(QMainWindow):
             self.notice(" ".join(problems), "error")
 
     def _default_size(self):
-        """Roomy, but never larger than the desktop it opens on: a window with
-        its buttons off the bottom of a small laptop screen is worse than a
-        cramped one."""
-        # Taller than wide-ish on purpose. The screens that matter are lists
-        # that grow downwards -- collection progress, a queue of transfers, a
-        # column of findings -- so vertical room buys more than horizontal.
-        # 1050 rather than 900 puts the whole of the diagnostics screen on one
-        # page at the default size instead of most of it.
         width, height = 1280, 1050
         screen = QGuiApplication.primaryScreen()
         if screen is not None:
@@ -1892,7 +1438,6 @@ class MainWindow(QMainWindow):
             height = min(height, max(self.minimumHeight(), room.height() - 80))
         return QSize(width, height)
 
-    # -- chrome
     def _build_chrome(self):
         bar = QWidget(self)
         bar.setObjectName("chrome")
@@ -1901,9 +1446,6 @@ class MainWindow(QMainWindow):
         row.setContentsMargins(20, 10, 20, 10)
         row.setSpacing(14)
 
-        # Three groups, left to right: who made it, where you are, what you can
-        # change. Each is spaced as one thing, with a rule between, so the bar
-        # stops reading as four unrelated fragments.
         row.addWidget(self._build_brand(bar))
 
         self._chrome_rule = self._build_rule(bar)
@@ -1924,9 +1466,6 @@ class MainWindow(QMainWindow):
 
         row.addStretch(1)
 
-        # An icon rather than the word, and the menu arrow suppressed in the
-        # stylesheet: with both it read as a form control sitting in a strip
-        # of toolbar buttons.
         self.theme_button = QPushButton(bar)
         self.theme_button.setObjectName("themeButton")
         self.theme_button.setProperty("flat", True)
@@ -1939,12 +1478,6 @@ class MainWindow(QMainWindow):
         return bar
 
     def _build_brand(self, parent):
-        """The wordmark, or the words it is a picture of if it is missing.
-
-        A checkout or a build without logo.png still has to start and still has
-        to say whose program it is, so the text version stays as the fallback
-        rather than the top left going blank.
-        """
         brand = QWidget(parent)
         row = QHBoxLayout(brand)
         row.setContentsMargins(0, 0, 0, 0)
@@ -1958,9 +1491,6 @@ class MainWindow(QMainWindow):
                 logo.apply_theme(self.theme.dark)
                 row.addWidget(logo)
                 self.brand_logo = logo
-                # Kept, not shown: the About screen and the tests both ask the
-                # shell for the project link and neither should have to know
-                # whether the picture loaded.
                 self.vendor_link.hide()
                 return brand
             logo.deleteLater()
@@ -2005,23 +1535,11 @@ class MainWindow(QMainWindow):
         self.settings["theme_mode"] = mode
         for key, action in self._theme_actions.items():
             action.setChecked(key == mode)
-        # set_mode is silent when the resolved light or dark did not change,
-        # so the stored choice still has to be written through.
         self._apply_theme()
 
-    #: One sweep of the status panel's top border, and then it goes static.
-    #: Long enough to be noticed on a glance away from the panel, short enough
-    #: that it is over before anybody looks for a way to stop it.
     SWEEP_MS = 900
 
     def sweep_status(self):
-        """One pass of light along the status panel's edge.
-
-        Called when a connection succeeds and when an upload finishes, which
-        are the two moments something was waited for. One event, one
-        animation: the sweep runs once and the panel is static again after
-        it, so nothing on screen moves while somebody is reading.
-        """
         holder = getattr(self, "status_bar", None)
         sweep = getattr(self, "_status_sweep", None)
         if holder is None or sweep is None:
@@ -2037,8 +1555,6 @@ class MainWindow(QMainWindow):
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(0)
 
-        # Owned by the panel so it dies with it. A loose animation outliving
-        # the widget it paints is a crash on the way out.
         self._sweep_position = 0.0
         self._status_sweep = QVariantAnimation(holder)
         self._status_sweep.setDuration(self.SWEEP_MS)
@@ -2068,7 +1584,6 @@ class MainWindow(QMainWindow):
         column.addWidget(row)
         return holder
 
-    # -- theme
     def _apply_theme(self):
         application = QGuiApplication.instance()
         if application is not None and hasattr(application, "setStyleSheet"):
@@ -2084,13 +1599,11 @@ class MainWindow(QMainWindow):
         self.update()
 
     def _on_sweep(self, value):
-        """Paint the sweep. Position only: the panel keeps its own colours."""
         self._sweep_position = float(value or 0.0)
         holder = getattr(self, "status_bar", None)
         if holder is not None:
             holder.update()
 
-    #: Long enough to read as a turn rather than a flicker.
     THEME_SPIN_MS = 260
 
     def _paint_theme_button(self):
@@ -2103,12 +1616,6 @@ class MainWindow(QMainWindow):
         self._spin_theme_button(button)
 
     def _spin_theme_button(self, button):
-        """The icon eases out and back as the theme changes under it.
-
-        Owned by the button so it dies with it. The size is animated rather
-        than the icon rotated: rotating means repainting the pixmap every
-        frame, and this says the same thing for a fraction of the work.
-        """
         spin = getattr(self, "_theme_spin", None)
         if spin is None:
             spin = QVariantAnimation(button)
@@ -2126,12 +1633,6 @@ class MainWindow(QMainWindow):
         spin.start()
 
     def offer_to_find_console(self):
-        """Ask for a console, once, on a start with no address saved.
-
-        Returns the dialog so a test can drive it, or None when there was
-        nothing to ask. Dismissing it leaves the application exactly as it is
-        without one: every screen still opens and says what it needs.
-        """
         if self.connection.host:
             return None
         dialog = FirstRunDialog(self.connection_bar, self.theme, self)
@@ -2148,13 +1649,6 @@ class MainWindow(QMainWindow):
                     centre.y() - dialog.height() // 2)
 
     def _blur(self, on):
-        """Soften the window behind the first-run dialog.
-
-        The dialog is a window of its own, so the effect on the central widget
-        does not reach it. Wrapped because a graphics effect is the sort of
-        thing a remote desktop or a software renderer refuses, and a blur that
-        will not apply is not a reason to withhold the dialog.
-        """
         target = self.centralWidget()
         if target is None:
             return
@@ -2169,19 +1663,13 @@ class MainWindow(QMainWindow):
             pass
 
     def _style_menu(self):
-        """A popup is a top level window of its own, and neither the
-        application stylesheet nor the application palette reliably reaches
-        one. Left to itself the theme menu opened in the desktop's colours,
-        which is how a light window came to show a dark popup."""
         menu = getattr(self, "theme_menu", None)
         if menu is None:
             return
         menu.setPalette(menu_palette(self.theme))
         menu.setStyleSheet(stylesheet(self.theme))
 
-    # -- navigation
     def screen_for(self, key):
-        """The live instance of a screen, built on first use."""
         if key in self._screens:
             return self._screens[key]
         screen_class = next(
@@ -2194,15 +1682,8 @@ class MainWindow(QMainWindow):
         screen.busy_changed.connect(self._on_busy)
         screen.status_message.connect(self.set_status)
         screen.request_home.connect(self.go_home)
-        # Optional: a screen that can hand the user on to another tool. The
-        # patcher uses it to send somebody whose title update is wrong to the
-        # Game updates card rather than leaving them to find it themselves.
-        # Attribute-checked because the screen interface is frozen and this is
-        # not on it; a screen without the signal is the normal case.
         if hasattr(screen, "request_tool"):
             screen.request_tool.connect(self._open_tool)
-        # Optional in the same way: a screen that knows when it has finished
-        # something worth remembering says so, and the bar shows the last one.
         if hasattr(screen, "event_noted"):
             screen.event_noted.connect(self.note_event)
         screen.hide()
@@ -2210,12 +1691,6 @@ class MainWindow(QMainWindow):
         return screen
 
     def _open_tool(self, key, subject=""):
-        """Navigate to another tool, telling it what the user came about.
-
-        The target decides what to do with the subject. A screen that has no
-        preselect gets shown anyway: arriving at the right card with nothing
-        filled in is a far better outcome than a button that does nothing.
-        """
         target = self.screen_for(key)
         if target is None:
             crashreport.note(f"asked for the missing tool {key}")
@@ -2225,14 +1700,11 @@ class MainWindow(QMainWindow):
             try:
                 preselect(subject)
             except Exception:
-                # Landing on the card still helps. Failing to pre-filter is
-                # not a reason to refuse to navigate.
                 pass
         return self.open_screen(key)
 
     @property
     def screen_classes(self):
-        """The tools this window resolved at start up."""
         return list(self._screen_classes)
 
     @property
@@ -2272,15 +1744,10 @@ class MainWindow(QMainWindow):
         crashreport.note("went back to the launcher")
         self.set_status("")
         self._update_chrome()
-        # Cheap, and a no-op while the set of tools is the same one it drew
-        # last time, which it always is. It stays because a window that only
-        # ever built its cards once would quietly stop working the day a
-        # screen is registered after start up.
         self.launcher.rebuild(self._screen_classes)
         return True
 
     def _leave_current(self):
-        """Whether the current screen will let go, and on_leave if it does."""
         screen = self.current_screen
         if screen is None:
             return True
@@ -2290,8 +1757,6 @@ class MainWindow(QMainWindow):
                 f"stop it, before going anywhere else.", "warn")
             return False
         if not screen.can_leave():
-            # The screen knows what it is doing and the shell does not, so it
-            # gets to word the refusal if it has bothered to.
             self.notice(f"{screen.title}: {_leave_reason(screen)}", "warn")
             return False
         screen.on_leave()
@@ -2307,12 +1772,9 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(FULL_NAME if screen is None
                             else f"{screen.title} - {FULL_NAME}")
 
-    # -- status area
     def _on_busy(self, busy):
         sender = self.sender()
         if sender is not None and sender is not self.current_screen:
-            # A screen left running in the background is not this window's
-            # business until it is on screen again.
             return
         self._busy = bool(busy)
         self.busy_bar.setVisible(self._busy)
@@ -2324,17 +1786,6 @@ class MainWindow(QMainWindow):
         self._paint_status()
 
     def note_event(self, text):
-        """Record something that has just finished, for the line on the strip.
-
-        The one place the rest of the window records an event, so that a
-        screen holds no opinion about where the line is drawn. The strip is
-        the launcher's, because that is where the figures it sits beside are.
-
-        The status panel sweeps once at the same moment. An event reaching
-        here is something that was waited for, which is exactly when a sweep
-        is worth having, and it keeps the two ways of saying "that finished"
-        together.
-        """
         launcher = getattr(self, "launcher", None)
         strip = getattr(launcher, "stats", None) if launcher else None
         if strip is not None:
@@ -2343,8 +1794,6 @@ class MainWindow(QMainWindow):
             self.sweep_status()
 
     def notice(self, message, token="warn"):
-        """A short-lived line in the status area, coloured. Used for refusals,
-        which are the one thing a user must not miss."""
         self._notice_timer.stop()
         self.status_label.setText(message)
         self.status_label.setStyleSheet(f"color: {self.theme.colour(token)};")
@@ -2361,7 +1810,6 @@ class MainWindow(QMainWindow):
         self.status_label.setStyleSheet(
             f"color: {self.theme.colour('text_dim')};")
 
-    # -- settings and lifecycle
     def _restore_geometry(self):
         stored = self.settings.get("geometry")
         if not stored:
@@ -2388,9 +1836,6 @@ class MainWindow(QMainWindow):
             return
         crashreport.note("closed the window")
         self.pages.finish_now()
-        # Ask first, wait second. Cancellation is co-operative -- a worker
-        # stops at its next check -- so waiting before asking would simply
-        # sit through whatever is in flight.
         self.connection_bar.cancel_scan()
         if screen is not None:
             screen.on_leave()
@@ -2399,31 +1844,6 @@ class MainWindow(QMainWindow):
         super().closeEvent(event)
 
     def start_launch(self):
-        """Everything that happens once, at the start, in a settled order.
-
-        The order is the point. These used to be two singleShot calls with no
-        relationship to each other, and the result depended on which finished
-        first: on a fresh install the update check was announced to a window
-        with a modal over it and the news was never seen.
-
-        1. A console that is already known is connected to straight away, so
-           the window is usable by the time somebody looks at it.
-        2. A console that is not known is asked for, first thing, before
-           anything else can take the foreground.
-        3. The update check runs either way, and whatever it finds is shown
-           when there is a window to show it on.
-
-        The check is forced and runs whatever the setting says. Every start
-        of the program asks GitHub whether there is a newer release. Two
-        things used to stop it: the cache, whose timestamp is written even
-        when the fetch failed, so a machine that was offline once did not ask
-        again until the next day; and the setting, which is now overridden
-        here and here only. The About screen's button still respects it.
-
-        This is the only way somebody running an old build hears about a fix,
-        and it costs one request. Nothing about it is louder than the banner:
-        a check that finds nothing, or cannot run, says nothing at all.
-        """
         host = self.connection.host if self.connection else ""
         dialog = None
         if host:
@@ -2431,8 +1851,6 @@ class MainWindow(QMainWindow):
         else:
             dialog = self.offer_to_find_console()
         if dialog is not None:
-            # The news may arrive while this is up, over a blurred window.
-            # Say it again when the window comes back.
             dialog.finished.connect(
                 lambda _result: self.update_banner.reassert())
         self.update_banner.start_check(force=True,
@@ -2440,30 +1858,16 @@ class MainWindow(QMainWindow):
         return dialog
 
     def _drain_workers(self):
-        """Wait for the worker pool, but never hold the window open on it.
-
-        Work runs on the Services' own pool and nothing else waits for it, so
-        without this the window closes while workers are still running and Qt
-        starts tearing down underneath them. The wait is bounded: a
-        worker that will not stop is recorded and the window closes anyway,
-        because a program that will not shut down is worse than one that
-        leaves a thread behind.
-        """
         try:
             if self.services.wait(SHUTDOWN_WAIT_MS):
                 return
             still = ", ".join(self.services.running()) or "unnamed work"
             crashreport.note(f"closed with work still running: {still}")
         except Exception:                                   # noqa: BLE001
-            # Never allowed to stop the window closing.
             pass
 
 
-# --- entry point -----------------------------------------------------------
-
 def _leave_reason(screen):
-    """A screen's own wording where it has one, the interface default where
-    it has not. Never allowed to fail: this runs while refusing to close."""
     try:
         return str(screen.leave_blocked_reason())
     except Exception:
@@ -2481,8 +1885,6 @@ def _icon():
 
 
 def _windows_taskbar_identity():
-    """Windows groups taskbar buttons by application id; without one of its own
-    the program is grouped under python.exe and shows its icon there."""
     if sys.platform != "win32":
         return
     try:
@@ -2494,10 +1896,7 @@ def _windows_taskbar_identity():
 
 
 def build(application, settings=None):
-    """Everything between a QApplication and a window worth showing."""
     settings = load_settings() if settings is None else settings
-    # install() ran before there were any settings to read, so until this is
-    # called a crash log lands on the Desktop rather than the chosen folder.
     crashreport.configure(settings)
     theme = AppTheme(settings.get("theme_mode", "system"))
     connection = ConnectionState(settings.get("host", ""))
@@ -2515,20 +1914,10 @@ def build(application, settings=None):
     return window
 
 
-#: How long a thread that will not stop is given once the window has gone.
-#: Long enough for a read that is nearly finished, short enough that nobody
-#: sits watching a program with no window in their task manager.
 SHUTDOWN_GRACE = 2.0
 
 
 def lingering_threads():
-    """Threads that would hold the interpreter open after the window closes.
-
-    Python joins every non-daemon thread before it exits, and
-    concurrent.futures registers its executors' threads for exactly that. The
-    disc image pass and the console search both use an executor, so one read
-    waiting on a console that has gone quiet holds the whole program open.
-    """
     here = threading.current_thread()
     return [thread for thread in threading.enumerate()
             if thread is not here and thread.is_alive()
@@ -2536,18 +1925,6 @@ def lingering_threads():
 
 
 def finish(code, wait=SHUTDOWN_GRACE, exit_now=None):
-    """End the process, whatever is still holding a socket open.
-
-    Closing the window left the program running with nothing on screen. The
-    window had gone, the event loop had ended, and the interpreter was waiting
-    on a worker that was itself waiting on a console.
-
-    Ending it without asking is safe here. Every screen that writes to a
-    console refuses to close while it is writing, so whatever is still going
-    at this point is a read, and somebody who has closed the window has said
-    they are finished. A short grace period first, so an ordinary shutdown
-    stays an ordinary shutdown.
-    """
     deadline = time.monotonic() + max(0.0, wait)
     while lingering_threads() and time.monotonic() < deadline:
         time.sleep(0.05)
@@ -2578,8 +1955,5 @@ def main(argv=None):
 
     window = build(application)
     window.show()
-    # Only from the real entry point. build() is left free of it so that
-    # anything constructing a window for another reason -- a test, a
-    # screenshot -- asks nobody anything and reaches no network.
     QTimer.singleShot(0, window.start_launch)
     return finish(application.exec())

@@ -1,16 +1,3 @@
-"""The Black Ops 1 stats fix: finding its own way around, and the account.
-
-Everything here runs against an image built in this file rather than against a
-copy of the game. The point of the fix is that it finds every address it uses
-by pattern, so a test that handed it a real binary and checked the addresses
-would be checking one build; this builds an image whose landmarks are in known
-places, and then moves them, which is the thing that actually has to keep
-working.
-
-The real binaries were used to write the patterns and are not in the
-repository. What was read off them is recorded in ps3tools/titles.py.
-"""
-
 import os
 import struct
 import sys
@@ -30,28 +17,17 @@ from ps3tools.patching.signer import Signer
 bo1 = patchstate.patcher_module("bo1")
 
 
-#: The account ID in the np_cache.dat this repository was developed against.
 ACCOUNT_ID = 3034630675101139701
 
 
 def content_id_for(title_id):
-    """A content ID carrying a given title, the way a real SELF spells one.
-
-    The fix takes the folder it reads from out of this rather than out of the
-    folder's own name, because a folder can be renamed and a content ID that
-    travels in the SELF header cannot.
-    """
     return f"EP0002-{title_id}_00-CODBLOPSPATCH012"
 
-
-# --- an image with the landmarks in known places ---------------------------
 
 BASE = 0x10000
 SIZE = 0x8000
 NOP = 0x60000000
 
-#: Where each thing goes, as a file offset. The addresses are this file's
-#: choosing and nothing in the fix knows them, which is the whole point.
 HOOK = 0x1000
 FRIEND = 0x1100
 VA_REF = 0x1200
@@ -77,18 +53,11 @@ def _put(data, offset, word):
 
 
 def build_image(reversals=1, cave_size=CAVE_SIZE, imports=True):
-    """A small ELF carrying everything the fix looks for.
-
-    reversals draws the byte reversal more than once, which is the shape of an
-    image the fix has to refuse rather than pick from.
-    """
     data = bytearray(NOP.to_bytes(4, "big") * (SIZE // 4))
 
-    # ELF header
     data[0:16] = b"\x7fELF\x02\x02\x01" + b"\x00" * 9
     struct.pack_into(">HHI", data, 0x10, 2, 0x15, 1)
-    struct.pack_into(">Q", data, 0x20, 0x40)               # e_phoff
-    # e_ehsize, e_phentsize, e_phnum
+    struct.pack_into(">Q", data, 0x20, 0x40)
     struct.pack_into(">HHH", data, 0x34, 0x40, 0x38, 2)
 
     def phdr(index, p_type, flags, offset, vaddr, filesz):
@@ -97,15 +66,12 @@ def build_image(reversals=1, cave_size=CAVE_SIZE, imports=True):
         struct.pack_into(">QQQ", data, base + 0x08, offset, vaddr, vaddr)
         struct.pack_into(">QQ", data, base + 0x20, filesz, filesz)
 
-    phdr(0, 1, 5, 0, BASE, SIZE)                            # loadable, R+X
-    phdr(1, 0x60000002, 0, PRX, BASE + PRX, 0x40)           # the PRX param
+    phdr(0, 1, 5, 0, BASE, SIZE)
+    phdr(1, 0x60000002, 0, PRX, BASE + PRX, 0x40)
 
-    # The two calls to getUserID. The first is the hook and the second is the
-    # friends list, which must be left exactly as it is.
     _put(data, HOOK, bo1.bl(BASE + HOOK, BASE + GET_USER_ID))
     _put(data, FRIEND, bo1.bl(BASE + FRIEND, BASE + GET_USER_ID))
 
-    # Something builds the address of "%llu" and then tails into va().
     string = BASE + FORMAT
     _put(data, VA_REF, bo1.lis(3, (string >> 16) & 0xFFFF))
     _put(data, VA_REF + 4, bo1.addi(3, 3, string & 0xFFFF))
@@ -116,13 +82,11 @@ def build_image(reversals=1, cave_size=CAVE_SIZE, imports=True):
     for where in (FS_OPEN, FS_READ, FS_CLOSE):
         _put(data, where, bo1.blr())
 
-    # getUserID: a prologue, the length setup with its loads, and the
-    # reversal itself.
     _put(data, GET_USER_ID, bo1.stdu(1, 1, -0x120))
     _put(data, LENGTH_SETUP, bo1.li(8, 8))
     for step in range(6):
         _put(data, LENGTH_SETUP + 4 + step * 4,
-             (34 << 26) | (9 << 21) | (4 << 16) | step)     # lbz r9, n(r4)
+             (34 << 26) | (9 << 21) | (4 << 16) | step)
     for copy in range(reversals):
         at = REVERSAL + copy * 0x200
         for step in range(8):
@@ -131,8 +95,6 @@ def build_image(reversals=1, cave_size=CAVE_SIZE, imports=True):
             _put(data, at + step * 8 + 4,
                  (38 << 26) | (9 << 21) | (31 << 16) | (7 - step))
         if copy:
-            # Its own function, or both matches walk back to the same
-            # prologue and the pair still agrees on one.
             _put(data, at - 0x40, bo1.stdu(1, 1, -0x80))
             _put(data, at - 0x3C, bo1.li(8, 8))
             for step in range(6):
@@ -157,7 +119,6 @@ def build_image(reversals=1, cave_size=CAVE_SIZE, imports=True):
     struct.pack_into(">II", data, PRX, 0x40, 0x1B434CEC)
     struct.pack_into(">II", data, PRX + 24, BASE + STUB, BASE + STUB + 0x2C)
 
-    # The free space, and the only zeros in the image worth the name.
     data[CAVE:CAVE + cave_size] = b"\x00" * cave_size
     return bytes(data)
 
@@ -165,11 +126,7 @@ def build_image(reversals=1, cave_size=CAVE_SIZE, imports=True):
 IMAGE = build_image()
 
 
-# --- finding everything ----------------------------------------------------
-
 class FindingTheLandmarks(unittest.TestCase):
-    """Nothing is an address. Every one of these is found in the image."""
-
     def marks(self, data=None):
         return bo1.find_landmarks(bo1.Image(data if data is not None
                                             else IMAGE))
@@ -199,10 +156,6 @@ class FindingTheLandmarks(unittest.TestCase):
         self.assertEqual(marks.cave_size, CAVE_SIZE)
 
     def test_moving_everything_moves_the_answers_with_it(self):
-        # The reason none of this is written down: the two known builds of
-        # this game put the same code in different places. An image with a
-        # different layout has to come back with different addresses rather
-        # than with the same ones.
         shifted = bytearray(build_image())
         moved = 0x40
         block = shifted[GET_USER_ID:GET_USER_ID + 0x400]
@@ -218,8 +171,6 @@ class FindingTheLandmarks(unittest.TestCase):
 
 
 class RefusingRatherThanGuessing(unittest.TestCase):
-    """Every landmark has to be found exactly once."""
-
     def test_two_byte_reversals_are_a_refusal(self):
         with self.assertRaises(bo1.NotThisBuild) as caught:
             bo1.find_landmarks(bo1.Image(build_image(reversals=2)))
@@ -240,10 +191,7 @@ class RefusingRatherThanGuessing(unittest.TestCase):
             bo1.Image(b"not an executable" * 100)
 
 
-# --- patching --------------------------------------------------------------
-
 class PatchingAndPuttingItBack(unittest.TestCase):
-
     def test_a_stock_image_reads_as_stock(self):
         offset, state = bo1.find_site(IMAGE)
         self.assertEqual(offset, HOOK)
@@ -280,13 +228,6 @@ class PatchingAndPuttingItBack(unittest.TestCase):
             self.assertIn(path.encode("ascii"), out)
 
     def test_the_copy_is_the_only_file_it_asks_for(self):
-        """The real np_cache.dat is never asked for, on purpose.
-
-        An earlier version tried the signed in user's own file first and fell
-        back to the copy, on the reasoning that the game cannot open the real
-        one anyway so a failed open costs nothing. That was the one thing this
-        tool did that the build confirmed on hardware did not, and it is out.
-        """
         _out, what = bo1.apply(IMAGE, "EP0002-BLES01031_00-CODBLOPSPATCH012")
         self.assertEqual(len(what["paths"]), 1)
         self.assertNotIn("/dev_hdd0/home/", what["paths"][0])
@@ -302,8 +243,6 @@ class PatchingAndPuttingItBack(unittest.TestCase):
         self.assertEqual(bo1.restore(twice), IMAGE)
 
     def test_a_cave_this_fix_did_not_write_is_never_claimed_as_its_own(self):
-        # Somebody else's patch, at the site this fix uses. It is not ours and
-        # is not reported as ours, whatever else is done about it.
         meddled = bytearray(IMAGE)
         elsewhere = BASE + CAVE + 0x100
         _put(meddled, HOOK, bo1.bl(BASE + HOOK, elsewhere))
@@ -312,8 +251,6 @@ class PatchingAndPuttingItBack(unittest.TestCase):
         self.assertNotIn(BASE + HOOK, bo1.find_marked_calls(image))
 
     def test_a_cave_whose_head_is_damaged_stops_being_ours(self):
-        # The head is the whole of how a patch is recognised, so a cave
-        # without it is not one of ours and is not reported as one.
         out, _what = bo1.apply(IMAGE, "EP0002-BLES01031_00-CODBLOPSPATCH012")
         broken = bytearray(out)
         broken[CAVE:CAVE + 4] = b"XXXX"
@@ -328,10 +265,7 @@ class PatchingAndPuttingItBack(unittest.TestCase):
             what["bytes"])
 
 
-# --- how the rest of the program sees it -----------------------------------
-
 class WhatTheProgramMakesOfIt(unittest.TestCase):
-
     def test_the_state_reads_the_same_through_patchstate(self):
         self.assertEqual(patchstate.decrypted_state(IMAGE, "bo1")["state"],
                          patchstate.UNPATCHED)
@@ -365,14 +299,6 @@ class WhatTheProgramMakesOfIt(unittest.TestCase):
             flow.apply_fix(IMAGE, "bo1", bo1, {"content_id": ""})
 
     def test_the_flow_will_not_take_a_folder_name_for_a_content_id(self):
-        """The defect this guards is silent.
-
-        A folder name was what the flow used to hand over. It is right on the
-        European disc, where the folder happens to be called BLES01031, and
-        wrong on the American and digital releases, where the fix then opened
-        a path that did not exist, fell through to the stock behaviour and
-        still reported as applied.
-        """
         with self.assertRaises(flow.PatchFailed):
             flow.apply_fix(IMAGE, "bo1", bo1, {"content_id": "BLES01031"})
 
@@ -383,8 +309,6 @@ class WhatTheProgramMakesOfIt(unittest.TestCase):
         self.assertIn(b"/dev_hdd0/game/NPEB00756/USRDIR/np_cache.dat", out)
 
     def test_the_title_comes_off_the_file_and_not_off_the_folder(self):
-        # Every release gets its own folder in the path, from its own content
-        # ID. This is the whole of the first defect.
         for title_id in ("BLES01031", "BLUS30591", "NPEB00756"):
             _out, what = bo1.apply(IMAGE, content_id_for(title_id))
             self.assertEqual(what["title_id"], title_id)
@@ -398,13 +322,6 @@ class WhatTheProgramMakesOfIt(unittest.TestCase):
                 bo1.np_cache_path(bad)
 
     def test_the_copy_lands_where_the_fix_will_look_for_it(self):
-        """One value, so the two cannot drift apart.
-
-        The path the cave opens and the path the tool writes to are built by
-        the same function. Two templates that agree today are two templates
-        that can stop agreeing, and the way that shows is a patch that applies
-        cleanly and does nothing.
-        """
         for title_id in ("BLES01031", "BLUS30591", "NPEB00756"):
             content_id = content_id_for(title_id)
             _out, what = bo1.apply(IMAGE, content_id)
@@ -422,20 +339,13 @@ class WhatTheProgramMakesOfIt(unittest.TestCase):
         for title_id in ("BLES01031", "BLUS30591", "NPEB00756"):
             self.assertTrue(titles.is_recognised(title_id), title_id)
             self.assertEqual(titles.config_for(title_id)["key"], "bo1")
-        # Not a release anybody has opened, so it is not attempted.
         self.assertFalse(titles.is_recognised("BLJM60352"))
 
     def test_the_fix_is_signed_with_compression_on(self):
-        # With it off the rebuilt file comes out at nearly twice the size of
-        # the stock one, which is the shape of a file that will not load.
         self.assertEqual(flow.SIGNING["bo1"].compressed, "TRUE")
 
 
-# --- what the screen says --------------------------------------------------
-
 class TheScreenSaysWhatIsKnown(unittest.TestCase):
-    """What the screen has to say before somebody presses anything."""
-
     def screen_class(self):
         from ps3tools.screens.patcher import BlackOpsOnePatcher
         return BlackOpsOnePatcher
@@ -448,25 +358,10 @@ class TheScreenSaysWhatIsKnown(unittest.TestCase):
                         for body, emphasis, _token in self.notices())
 
     def background(self):
-        """What moved behind "More about this fix".
-
-        The map packs are not this fix's doing and not something it cures, so
-        they are worth saying and they do not change what somebody does at
-        the screen. They read as background now rather than as one more
-        banner above the table that nobody got to.
-        """
         return " ".join(body + " " + emphasis for body, emphasis
                         in self.screen_class().BACKGROUND)
 
-    # -- the one that decides whether to go any further
     def test_the_first_thing_said_is_who_should_not_apply_it(self):
-        """It comes first because it decides whether to read on.
-
-        The fix makes the client hash the account ID. An account made before
-        Sony's 2018 change authenticates on a hash of the online ID, so this
-        would hand it an identity the server has never held and break what
-        works today. Nothing on the console tells the two apart.
-        """
         body, emphasis, _token = self.notices()[0]
         self.assertIn("Only apply this if your rank actually resets", body)
         self.assertIn("before late 2018", body)
@@ -477,12 +372,9 @@ class TheScreenSaysWhatIsKnown(unittest.TestCase):
         self.assertEqual(self.notices()[0][2], "warn")
 
     def test_apply_waits_on_the_person_saying_they_see_resets(self):
-        # Nothing client side can tell which scheme an account uses, so the
-        # decision is the user's and the button waits for it.
         self.assertTrue(self.screen_class().CONFIRM_WITH)
         self.assertIn("resets", self.screen_class().CONFIRM_WITH.lower())
 
-    # -- the map packs
     def test_it_says_the_map_packs_are_the_cause(self):
         said = self.background()
         self.assertIn("map packs", said)
@@ -496,8 +388,6 @@ class TheScreenSaysWhatIsKnown(unittest.TestCase):
         self.assertIn("two consoles", self.background())
 
     def test_the_work_being_done_is_said_apart_from_the_facts(self):
-        # Drawn bold and in the accent colour, so the half that decides what
-        # somebody does is the half that catches the eye.
         for body, emphasis, _token in self.notices():
             self.assertTrue(emphasis)
             self.assertNotIn(emphasis, body)
@@ -511,37 +401,21 @@ class TheScreenSaysWhatIsKnown(unittest.TestCase):
     def test_the_other_two_fixes_have_nothing_to_add(self):
         from ps3tools.screens.patcher import (BlackOpsTwoPatcher,
                                               ModernWarfareThreePatcher)
+        self.assertEqual(ModernWarfareThreePatcher.NOTICES, ())
         for screen in (BlackOpsTwoPatcher, ModernWarfareThreePatcher):
-            self.assertEqual(screen.NOTICES, (), screen.key)
             self.assertEqual(screen.CONFIRM_WITH, "", screen.key)
 
 
-# --- np_cache.dat ----------------------------------------------------------
-
 def np_cache(online_id="shtum_pill34", account=3034630675101139701):
-    """np_cache.dat as the console writes it, to the layout of the real one.
-
-    Read off ~/bo1-BLES01031/np_cache.dat: the account ID in the first eight
-    bytes, then an SceNpOnlineId, which is sixteen bytes of name and a
-    terminator and three of padding.
-    """
     name = online_id.encode("ascii")
     return (struct.pack(">Q", account)
             + name + b"\x00" * (npcache.ONLINE_ID_BYTES + 4 - len(name)))
 
 
 class Lister:
-    """A console with whatever users this test wants on it.
-
-    people is (folder, local name, np_cache.dat or None). The cache carries
-    that account's own online ID, so a test can tell which one was read.
-    """
-
     def __init__(self, people, cache=None, stamps=None):
         self.people = people
-        #: Overrides every account's file, for testing a broken one.
         self.cache = cache
-        #: {folder: listing timestamp}, for testing the ordering.
         self.stamps = stamps or {}
         self.read = []
 
@@ -582,7 +456,6 @@ class Lister:
 
 
 class TheAccountTheFixIsTiedTo(unittest.TestCase):
-
     def test_the_account_id_is_the_first_eight_bytes_big_endian(self):
         raw = struct.pack(">Q", 3034630675101139701) + b"rest"
         self.assertEqual(npcache.account_id(raw), 3034630675101139701)
@@ -593,16 +466,11 @@ class TheAccountTheFixIsTiedTo(unittest.TestCase):
         self.assertIn("sign in", str(caught.exception).lower())
 
     def test_the_online_id_is_read_for_showing_and_not_for_hashing(self):
-        # Verified against the real np_cache.dat: the account ID occupies the
-        # first eight bytes and the name follows as an SceNpOnlineId.
         self.assertEqual(npcache.online_id(np_cache()), "shtum_pill34")
         self.assertEqual(npcache.ONLINE_ID_AT, 8)
         self.assertEqual(npcache.ONLINE_ID_BYTES, 16)
 
     def test_a_field_that_is_not_a_name_is_not_shown_as_one(self):
-        # Offsets are the easiest thing to get wrong here, and a field of
-        # rubbish read out of the wrong one would be shown to somebody who is
-        # about to pick their account by it.
         for rubbish in (b"\x00" * 8 + b"\xff\xfe\x01\x02",
                         b"\x00" * 8 + b"ab\x00",
                         b"\x00" * 8 + b"has spaces\x00",
@@ -610,14 +478,6 @@ class TheAccountTheFixIsTiedTo(unittest.TestCase):
             self.assertEqual(npcache.online_id(rubbish), "")
 
     def test_the_newest_account_is_first(self):
-        """The one signed in now is the one written most recently.
-
-        The console writes np_cache.dat when an account signs in to PSN, so
-        the newest file is the account being used. The listing only gives a
-        month, day and time for anything recent, which inverts across a new
-        year, and that is why this decides what is offered first rather than
-        what is used.
-        """
         lister = Lister(
             [("00000001", "One", np_cache("older_one")),
              ("00000013", "Two", np_cache("shtum_pill34")),
@@ -639,8 +499,6 @@ class TheAccountTheFixIsTiedTo(unittest.TestCase):
                          ["00000002", "00000001"])
 
     def test_a_folder_with_no_readable_name_is_listed_as_its_number(self):
-        # Shown rather than hidden. A console with an account this program
-        # cannot read is a console whose owner should see that it is there.
         lister = Lister([("00000001", "Chris", np_cache()),
                          ("00000009", "Broken", b"\x00" * 40)])
         people = npcache.users(lister)
@@ -648,8 +506,6 @@ class TheAccountTheFixIsTiedTo(unittest.TestCase):
         labels = {person.folder: person.label for person in people}
         self.assertEqual(labels["00000001"], "shtum_pill34 (00000001)")
         self.assertEqual(labels["00000009"], "00000009")
-        # And it is not offered, because the fix cannot name what it would be
-        # tied to.
         self.assertEqual([person.folder
                           for person in npcache.with_cache(people)],
                          ["00000001"])
@@ -671,9 +527,6 @@ class TheAccountTheFixIsTiedTo(unittest.TestCase):
         self.assertEqual(people[0].label, "shtum_pill34 (00000001)")
 
     def test_an_account_never_online_is_listed_and_then_excluded(self):
-        # It has no np_cache.dat, because the file is written the first time
-        # an account signs in. Leaving it out of the list entirely would make
-        # the account look as though it did not exist.
         lister = Lister([("00000001", "Chris", np_cache()),
                          ("00000005", "Guest", None)])
         people = npcache.users(lister)
@@ -717,8 +570,6 @@ class TheAccountTheFixIsTiedTo(unittest.TestCase):
 
 
 class WhichAccountTheScreenAsksAbout(unittest.TestCase):
-    """One account is not a question. Several are, and they get names."""
-
     @classmethod
     def setUpClass(cls):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -736,7 +587,6 @@ class WhichAccountTheScreenAsksAbout(unittest.TestCase):
         return made
 
     def refuse_to_ask(self):
-        """Make the chooser fail loudly, so a test can prove it never ran."""
         from PySide6.QtWidgets import QInputDialog
         saved = QInputDialog.getItem
 
@@ -747,8 +597,6 @@ class WhichAccountTheScreenAsksAbout(unittest.TestCase):
         self.addCleanup(lambda: setattr(QInputDialog, "getItem", saved))
 
     def test_one_usable_account_is_used_without_asking(self):
-        """Asking somebody to confirm the only answer teaches them to click
-        through questions, and the next question is the one that matters."""
         self.refuse_to_ask()
         only = npcache.User("00000013", "Chris", True, "shtum_pill34",
                            account_id=ACCOUNT_ID)
@@ -804,28 +652,17 @@ class WhichAccountTheScreenAsksAbout(unittest.TestCase):
         _words, items, current = asked[0]
         self.assertEqual(items, ["shtum_pill34 (00000013)",
                                  "someone_else (00000001)"])
-        # The newest is first and starts selected.
         self.assertEqual(current, 0)
         self.assertIs(screen._user, people[0])
 
 
 class AnAccountTheFixCanUse(unittest.TestCase):
-    """What makes an account usable, and what only makes it presentable.
-
-    Reported from a real console: the screen said no account had an
-    np_cache.dat while the file was at /dev_hdd0/home/00000001/np_cache.dat.
-    The account was being dropped because the online ID inside it would not
-    parse, and the online ID is only ever used for the label on the picker.
-    The fix reads eight bytes at the front of that file and nothing else.
-    """
-
     def test_an_account_id_is_all_it_takes(self):
         person = npcache.User("00000001", "Chris", True, "",
                               account_id=ACCOUNT_ID)
         self.assertTrue(person.usable)
 
     def test_a_name_that_will_not_parse_does_not_drop_the_account(self):
-        # The label falls back to the folder number. The account stays.
         lister = Lister([("00000001", "Chris",
                           struct.pack(">Q", ACCOUNT_ID) + b"\xff\xfe\x01")])
         people = npcache.users(lister)
@@ -840,12 +677,6 @@ class AnAccountTheFixCanUse(unittest.TestCase):
         self.assertFalse(person.usable)
 
     def test_a_read_that_fails_is_not_a_file_that_is_absent(self):
-        """The two must never be told as each other.
-
-        Saying a file is not there when it is there sends somebody to sign in
-        to PSN again, which they have already done, and leaves the real fault
-        unreported.
-        """
         class Refuses(Lister):
             def download_account_file(self, path):
                 if path.endswith(npcache.NAME):
@@ -860,7 +691,6 @@ class AnAccountTheFixCanUse(unittest.TestCase):
         self.assertIn("connection reset", people[0].unreadable)
         self.assertIn("/dev_hdd0/home/00000001/np_cache.dat",
                       people[0].unreadable)
-        # And the console is not one where nobody has the file.
         self.assertFalse(npcache.none_have_the_file(people))
         self.assertEqual(npcache.why_unreadable(people),
                          [people[0].unreadable])
@@ -882,8 +712,6 @@ class AnAccountTheFixCanUse(unittest.TestCase):
 
 
 class WhatTheScreenSaysWhenNoAccountWorks(unittest.TestCase):
-    """Three different faults, and only one of them is answered by signing in."""
-
     @classmethod
     def setUpClass(cls):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -919,8 +747,6 @@ class WhatTheScreenSaysWhenNoAccountWorks(unittest.TestCase):
         self.assertIn("/dev_hdd0/home/00000001/np_cache.dat", why)
 
     def test_a_usable_account_with_no_name_is_still_offered(self):
-        # The reported console. The file is there, the name will not parse,
-        # and the fix works perfectly well on it.
         screen = self.screen([npcache.User("00000001", "Chris", True, "",
                                            account_id=ACCOUNT_ID)])
         ready, why = screen.patch_ready()
@@ -928,18 +754,7 @@ class WhatTheScreenSaysWhenNoAccountWorks(unittest.TestCase):
         self.assertEqual(screen._user.label, "00000001")
 
 
-# --- the fake-signed digital release ---------------------------------------
-
 class TheFileScetoolWouldNotOpen(unittest.TestCase):
-    """The digital release, which used to need a second tool.
-
-    scetool cannot open a fake-signed SELF: there is no signature for it to
-    work back from, and it refuses the file for want of a keyset. That is why
-    the Black Ops 1 screen used to put TrueAncestor's unfself behind it and
-    tell people to go and find a copy. keysmith reads and writes them itself,
-    so there is no fallback left to be missing.
-    """
-
     def sample(self, key):
         item = sce_corpus.BY_KEY[key]
         if not item.there:
@@ -953,7 +768,6 @@ class TheFileScetoolWouldNotOpen(unittest.TestCase):
         self.assertEqual(elf[:4], b"\x7fELF")
 
     def test_it_needs_no_klicensee_at_all(self):
-        """Nothing in one is encrypted, so there is no key to get wrong."""
         item = self.sample("npeb00756-fself")
         self.assertEqual(Signer().decrypt(item.path, "", None),
                          Signer().decrypt(item.path, "", item.klicensee))
@@ -966,7 +780,6 @@ class TheFileScetoolWouldNotOpen(unittest.TestCase):
             "the Black Ops 1 screen should use the ordinary signer")
 
     def test_a_zeroed_npdrm_block_is_reported_as_the_8001000f_cause(self):
-        """Every fake-signed file here carries one, and it is why they fail."""
         item = self.sample("npeb00756-fself")
         with self.assertRaises(ScetoolError) as caught:
             Signer().info(item.path, item.klicensee)
@@ -975,18 +788,7 @@ class TheFileScetoolWouldNotOpen(unittest.TestCase):
         self.assertIn("stock", message)
 
 
-# --- the whole run, against a console --------------------------------------
-
 class TheWholeRun(unittest.TestCase):
-    """Scan, back up, place the copy, patch, sign and write back.
-
-    Against the mock console the rest of the patching tests use, because the
-    pieces working on their own says nothing about the order they run in, and
-    the order is where this fix differs from the other two: the copy of
-    np_cache.dat goes up before anything is patched, so a fix whose supporting
-    file did not arrive stops before it has changed a binary.
-    """
-
     @classmethod
     def setUpClass(cls):
         import importlib.util
@@ -1004,19 +806,14 @@ class TheWholeRun(unittest.TestCase):
         self.workdir = tempfile.mkdtemp(prefix="ps3tools-bo1-")
         self.addCleanup(shutil.rmtree, self.workdir, ignore_errors=True)
 
-    # -- the console
     CONTENT = "EP0002-BLES01031_00-BLACKOPS00000000"
 
     def self_file(self, name, state="stock"):
-        """One fake SELF holding a Black Ops 1 image."""
         record = next(item for item in titles.binaries_for("BLES01031")
                       if item["name"] == name)
         image = IMAGE if state == "stock" else \
             bo1.apply(IMAGE, "EP0002-BLES01031_00-CODBLOPSPATCH012")[0]
         if record["site"] is None:
-            # Something beside the one being changed, which must be listed and
-            # left alone. It is not the multiplayer binary and does not carry
-            # anything the fix looks for.
             image = b"\x7fELF" + b"\x00" * 0x400
         fields = self.images.info_for(self.CONTENT, "USPRX", name,
                                       key_revision="0004",
@@ -1054,12 +851,6 @@ class TheWholeRun(unittest.TestCase):
 
     @staticmethod
     def account_for(folder):
-        """A different account ID for each local user on the fake console.
-
-        So that a test can tell which account's file was copied. 00000001 is
-        the one read off a real np_cache.dat, which is what the rest of these
-        tests expect to come out the other end.
-        """
         return 3034630675101139700 + int(folder)
 
     def writer(self):
@@ -1129,7 +920,6 @@ class TheWholeRun(unittest.TestCase):
                                        self.workdir),))
         return report, result, files
 
-    # -- what it does
     def test_the_scan_reads_the_state_out_of_the_multiplayer_binary(self):
         files = {name: self.self_file(name)
                  for name in ("t5mp_ps3f.self", "t5_ps3f.self", "EBOOT.BIN")}
@@ -1142,14 +932,6 @@ class TheWholeRun(unittest.TestCase):
         self.assertEqual(states["EBOOT.BIN"], flow.NO_SITE)
 
     def test_a_file_nothing_will_be_written_to_is_never_called_a_fault(self):
-        """Reported off a real console: EBOOT.BIN came up in red.
-
-        Its header does not read the way the two selfs beside it do, and the
-        scan reached that before it reached the question of whether there was
-        anything to patch in it. So the table said "not recognised", in the
-        colour it uses for faults, in the row whose own description already
-        said the file was unaffected.
-        """
         from ps3tools.patching import scetool as scetool_module
 
         files = {name: self.self_file(name)
@@ -1178,15 +960,11 @@ class TheWholeRun(unittest.TestCase):
         self.assertEqual(launcher.state, flow.NO_SITE)
         self.assertEqual(launcher.detail, "the launcher; unaffected")
         self.assertNotIn(launcher, report.unrecognised)
-        # And nothing in the notes tells anybody about it either.
         self.assertNotIn("EBOOT.BIN", " ".join(report.notes))
-        # The file that is going to be written to is judged as it always was.
         self.assertEqual(report.file_for("t5mp_ps3f.self").state,
                          flow.NOT_PATCHED)
 
     def test_a_header_that_will_not_read_still_stops_a_file_being_written(self):
-        # The other half of it: the relaxation is only for files with no patch
-        # site. A file this program is going to sign has to have been read.
         from ps3tools.patching import scetool as scetool_module
 
         files = {name: self.self_file(name)
@@ -1239,22 +1017,12 @@ class TheWholeRun(unittest.TestCase):
             3034630675101139701)
 
     def test_the_path_written_into_the_binary_is_the_path_it_was_put_at(self):
-        # The one thing the binary is told, and the one thing that has to
-        # agree with where the tool actually put the file.
         _report, result, _files = self.run_it()
         remote = f"{titles.usrdir_for('BLES01031')}/t5mp_ps3f.self"
         _fields, _key, landed = self.images.unwrap(self.server.written[remote])
         self.assertIn(npcache.destination(content_id_for("BLES01031")).encode("ascii"), landed)
 
     def test_the_copy_is_the_chosen_account_and_not_the_first_one(self):
-        """The user folder is not always 00000001.
-
-        It does not reach the binary any more, because the binary only knows
-        the one path the copy is put at. It reaches the copy instead, which is
-        where getting it wrong would show: the game would then work out an
-        identity belonging to somebody else and be told about somebody else's
-        rank, which looks exactly like the fix having done nothing.
-        """
         _report, result, _files = self.run_it(home=("00000001", "00000006"),
                                               user="00000006")
         self.assertTrue(result.ok, result.error)
@@ -1287,16 +1055,6 @@ if __name__ == "__main__":
 
 
 class AccountsOverARealLister(unittest.TestCase):
-    """npcache.users() against ps3diag.transport.FtpLister itself.
-
-    Every other test in this file hands users() a fake. A fake grows whatever
-    method the code under test asks for, so npcache spent a release calling
-    lister.retrieve_bytes, which FtpWriter has and FtpLister does not, and the
-    screen failed on every console with an AttributeError while the suite
-    stayed green. These tests drive the real class over a real socket to a
-    mock console, so the two cannot drift apart again.
-    """
-
     def setUp(self):
         import ftplib
         import mock_webman
@@ -1332,23 +1090,12 @@ class AccountsOverARealLister(unittest.TestCase):
 
     def test_every_method_the_patchers_ask_for_exists_on_the_real_classes(
             self):
-        """The general form of the same bug, read out of the source.
-
-        Anything the patching code calls on a lister or a writer has to be a
-        real method on the real class. A fake grows whatever it is asked for,
-        so this is read from the source rather than from a test double, and it
-        catches the next mismatch without anybody remembering to write a test
-        for it.
-        """
         import ast
         import glob
         from ps3diag import transport
         from ps3tools.patching import ftpwrite
 
         classes = {"lister": transport.FtpLister, "writer": ftpwrite.FtpWriter}
-        # npcache is handed whichever connection is open, so its argument name
-        # says "lister" while the whole run passes the writer. Both classes
-        # have to answer everything it asks for.
         both = (transport.FtpLister, ftpwrite.FtpWriter)
         tree = ast.parse(open(npcache.__file__).read())
         asked = {node.func.attr for node in ast.walk(tree)

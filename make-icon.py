@@ -1,23 +1,4 @@
 #!/usr/bin/env python3
-"""
-Draws icon.ico and icon.png for PS3 Tools by setsid.
-
-Both are cut out of logo.png rather than drawn here: the two chevrons on the
-left of the wordmark are square on their own, which is exactly what a taskbar
-button and a title bar want. One source of truth means the icon cannot drift
-away from the logo the program shows in its own top left.
-
-Stdlib only, so the icon can be rebuilt on any machine that can run the program
-itself. That means the PNG reading, the resampling and the ICO writing are all
-here. logo.png is 8 bit RGBA and not interlaced; anything else is refused
-rather than guessed at.
-
-    python3 make-icon.py
-
-icon.ico carries 16, 32, 48 and 256, which is what Windows asks for between the
-title bar and the desktop. icon.png is the 256 the shell uses everywhere else.
-"""
-
 import os
 import struct
 import sys
@@ -25,24 +6,15 @@ import zlib
 
 SOURCE = "logo.png"
 
-#: The chevrons, in logo.png's own pixels. Read off the image by looking for
-#: the first run of columns that has anything in it: the wordmark starts at 352
-#: and there is nothing between.
-#: left, top, right, bottom -- right and bottom exclusive.
 CHEVRON_BOX = (40, 64, 260, 260)
 
-#: A little air around the glyph. Windows draws icons edge to edge and a shape
-#: that touches all four sides looks bigger than everything beside it.
 MARGIN = 0.08
 
 ICO_SIZES = (16, 32, 48, 256)
 PNG_SIZE = 256
 
 
-# --- reading ---------------------------------------------------------------
-
 def read_png(path):
-    """(width, height, RGBA bytes) for an 8 bit non-interlaced RGBA PNG."""
     with open(path, "rb") as handle:
         data = handle.read()
     if data[:8] != b"\x89PNG\r\n\x1a\x0a":
@@ -66,7 +38,6 @@ def read_png(path):
 
 
 def _unfilter(raw, width, height):
-    """Undo the five PNG row filters. Four bytes a pixel throughout."""
     bpp = 4
     stride = width * bpp
     out = bytearray()
@@ -109,10 +80,7 @@ def _unfilter(raw, width, height):
     return bytes(out)
 
 
-# --- cutting out and scaling ------------------------------------------------
-
 def square_source(width, height, pixels):
-    """The chevrons on a transparent square, with a margin. (size, rows)."""
     left, top, right, bottom = CHEVRON_BOX
     if right > width or bottom > height:
         raise SystemExit(f"{SOURCE} is smaller than the chevrons are supposed "
@@ -133,12 +101,6 @@ def square_source(width, height, pixels):
 
 
 def resample(rows, size):
-    """Box filter down to size, averaging colour weighted by alpha.
-
-    Weighting matters: averaging the colour of a transparent pixel in with an
-    opaque one drags the edge towards whatever happens to be stored under the
-    transparency, which shows up as a dark fringe at 16 pixels.
-    """
     source = len(rows)
     out = []
     for y in range(size):
@@ -168,10 +130,7 @@ def resample(rows, size):
     return out
 
 
-# --- writing ----------------------------------------------------------------
-
 def png_bytes(rows):
-    """An 8 bit RGBA PNG, one filter byte of zero a row."""
     height = len(rows)
     width = len(rows[0])
     raw = bytearray()
@@ -192,12 +151,6 @@ def png_bytes(rows):
 
 
 def dib_bytes(rows):
-    """One icon image: 32 bit BGRA, bottom row first, then the AND mask.
-
-    The mask is still written even though the alpha channel already says what
-    is transparent, because the shell falls back to it when it draws the icon
-    somewhere that predates 32 bit icons.
-    """
     size = len(rows)
     pixels = bytearray()
     for row in reversed(rows):
@@ -217,8 +170,6 @@ def dib_bytes(rows):
 
 
 def ico_bytes(images):
-    """images is {size: rows}. 256 goes in as a PNG, which is what it is
-    for: a quarter megabyte of bitmap is not what an ICO wants."""
     blobs = []
     for size in sorted(images):
         rows = images[size]
@@ -227,7 +178,6 @@ def ico_bytes(images):
     offset = 6 + 16 * len(blobs)
     directory = b""
     for size, blob in blobs:
-        # 0 in the width and height byte means 256; the field is one byte.
         stored = 0 if size >= 256 else size
         directory += struct.pack("<BBBBHHII", stored, stored, 0, 0, 1, 32,
                                  len(blob), offset)

@@ -1,27 +1,7 @@
-"""The registry and the runner.
-
-Two things matter here and nothing else does.
-
-The first is that run_rules cannot fail. A rule is a small piece of reasoning
-about a console nobody here has seen, written against facts that a parser may
-have failed to find, so a rule will eventually trip over a None it did not
-expect. When that happens the helper must still get the other twenty answers,
-so a rule that raises is recorded and the run carries on. That is the reason
-every return value is checked rather than trusted: a rule that returns
-something nonsensical is a broken rule, not a corrupt findings list.
-
-The second is that a rule stays an ordinary function. The decorator registers
-it and hands the function straight back, so a test can call it with one
-hand-built ArtefactSet and read the finding it returns without going near the
-engine.
-"""
-
 from ..findings import Finding, normalise, sort_findings
 
 SCHEMA_VERSION = 1
 
-# How much of an exception message is worth keeping. Enough to identify the
-# fault, short enough that it does not swamp summary.txt.
 MAX_ERROR_CHARS = 300
 
 
@@ -45,11 +25,6 @@ _BY_ID = {}
 
 
 def rule(rule_id, category=""):
-    """Register a function as a rule and return it unchanged.
-
-    Unchanged on purpose: `builtin.temperature_high(some_set)` in a test is the
-    same call the engine makes, so a rule can be exercised on its own.
-    """
     def register(fn):
         if rule_id in _BY_ID:
             raise ValueError(
@@ -65,7 +40,6 @@ def rule(rule_id, category=""):
 
 
 def registered_rules():
-    """Every rule, in registration order."""
     return list(_REGISTRY)
 
 
@@ -88,7 +62,6 @@ class RuleRun:
         return [item for item in self.findings if item.severity == severity]
 
     def to_dict(self):
-        """The analysis/findings.json payload, as the schema defines it."""
         return {
             "schema_version": SCHEMA_VERSION,
             "findings": [item.to_dict() for item in self.findings],
@@ -101,11 +74,6 @@ class RuleRun:
 
 
 def run_rules(artefact_set, rules=None):
-    """Run every rule over one set. Never raises.
-
-    `rules` accepts Rule objects, rule ids, or plain functions, so a caller can
-    run one rule, a hand-picked handful, or something not registered at all.
-    """
     chosen, broken = _selected(rules)
     findings = []
     for entry in chosen:
@@ -118,8 +86,6 @@ def run_rules(artefact_set, rules=None):
 
 
 def _selected(rules):
-    """Resolve the requested rules, turning a bad request into a broken rule
-    rather than into an exception the caller has to handle."""
     if rules is None:
         return list(_REGISTRY), []
     chosen = []
@@ -148,12 +114,6 @@ def _selected(rules):
 
 
 def _coerce(produced, entry):
-    """One rule's return value as a list of Findings, or a TypeError.
-
-    Also fills in the rule id and category the registration already knows, so
-    a rule body does not have to repeat them, and forces the sortable fields to
-    strings so that ordering the findings afterwards cannot fail.
-    """
     if produced is None:
         return []
     if isinstance(produced, (Finding, dict)):

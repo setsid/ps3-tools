@@ -1,5 +1,3 @@
-"""Parser tests. Every one of these is fixture text in, dict out."""
-
 from support import FixtureCase
 from ps3diag import parsers
 
@@ -99,16 +97,12 @@ class Cpursx(FixtureCase):
         self.assertEqual(facts["firmware_kind"], "ofw")
 
     def test_a_blank_cobra_version_never_reaches_the_caller(self):
-        # parse_identity supplies these from the whole page and callers merge
-        # the two dicts, so an empty one here would wipe a real answer.
         facts = parsers.parse_cpursx("SYS: 4.93 CEX")
         self.assertNotIn("cobra_version", facts)
         self.assertNotIn("hen_version", facts)
 
 
 class FirmwareLine(FixtureCase):
-    """The firmware kind is worked out from the page and never asked for."""
-
     def read(self, text):
         return parsers.parse_firmware_line(text)
 
@@ -188,8 +182,6 @@ class FirmwareLine(FixtureCase):
         self.assertNotEqual(unknown["firmware_kind"], stock["firmware_kind"])
 
     def test_hybrid_firmware_on_its_own_is_left_unknown(self):
-        # HFW is repacked official firmware, so it is neither of the two and
-        # there is no honest answer for it among the four.
         facts = self.read("4.90 HFW")
         self.assertEqual(facts["firmware_kind"], "")
         self.assertEqual(facts["firmware_version"], "4.90")
@@ -202,8 +194,6 @@ class FirmwareLine(FixtureCase):
         self.assertEqual(facts["hen_version"], "3.0.3")
 
     def test_hen_is_reported_even_when_it_brings_its_own_cobra(self):
-        # HEN carries a Cobra of its own, so a HEN console names both and the
-        # Cobra version there describes HEN.
         facts = self.read("4.91 CEX PS3HEN 3.5.0 Cobra 8.2")
         self.assertEqual(facts["firmware_kind"], "hen")
         self.assertEqual(facts["hen_version"], "3.5.0")
@@ -231,8 +221,6 @@ class FirmwareLine(FixtureCase):
         self.assertEqual(facts["firmware_region"], "DECR")
 
     def test_the_line_that_names_a_payload_is_the_one_kept(self):
-        # The root page and the cpursx page are flattened together and both
-        # carry a firmware string, so the fuller of the two is the evidence.
         facts = self.read("Firmware: 4.93 CEX (Evilnat Cobra 8.5)\n"
                           "SYS: 4.93 CEX")
         self.assertEqual(facts["firmware_line"],
@@ -241,8 +229,6 @@ class FirmwareLine(FixtureCase):
         self.assertEqual(facts["cobra_version"], "8.5")
 
     def test_a_bare_line_on_a_page_that_names_a_build_is_read_as_cfw(self):
-        # A console with its Cobra payload switched off prints a bare line
-        # while the rest of the page still says which build it is running.
         facts = self.read("SYS: 4.93 CEX\nEvilnat 1.02\nsyscall8: enabled")
         self.assertEqual(facts["firmware_line"], "SYS: 4.93 CEX")
         self.assertEqual(facts["firmware_kind"], "cfw")
@@ -314,26 +300,18 @@ class RunningTitle(FixtureCase):
             self.assertEqual(self.read(text), "", name)
 
     def test_a_malformed_title_id_is_never_reported(self):
-        # Four digits and six digits. Either is a line this tool cannot read
-        # rather than a game, and half of an identifier patches nothing.
         self.assertEqual(self.read("Game: BLES0103"), "")
         self.assertEqual(self.read("Game: BLES010311"), "")
 
     def test_something_shaped_like_a_title_id_is_not_taken_for_one(self):
-        # Four letters and five digits, and still not an identifier any PS3
-        # game has ever had.
         self.assertEqual(self.read("Game: ABCD12345"), "")
         self.assertEqual(self.read("Running: CECH25030"), "")
 
     def test_a_title_id_with_no_label_in_front_of_it_is_left_alone(self):
-        # The disc in the tray and a link that would start a game both say
-        # what is installed rather than what the console has loaded.
         self.assertEqual(self.read("dev_bdvd BLES01031"), "")
         self.assertEqual(self.read("/play.ps3?BLES01031"), "")
 
     def test_two_games_named_on_one_page_report_neither_of_them(self):
-        # A list of what is installed, and nothing here can say which of them
-        # is running, so a guess would be right half the time at best.
         self.assertEqual(self.read("Game: BLES01031\nGame: BLUS40015"), "")
 
     def test_the_word_games_is_not_the_label(self):
@@ -508,15 +486,11 @@ class LocalAddresses(FixtureCase):
 
 
 class WhichAdapterLeadsAnywhere(FixtureCase):
-    """The default gateway per adapter, which is what tells the real LAN from
-    a Hyper-V or VMware adapter. Nothing here sends anything."""
-
     def test_the_failing_machine_adapters_bring_their_gateways(self):
         adapters = parsers.parse_ipconfig_adapters(
             self.fixture("net", "ipconfig_failing_machine.txt"))
         found = {adapter["addresses"][0]: adapter["gateway"]
                  for adapter in adapters if adapter["addresses"]}
-        # The real LAN has one; every virtual adapter on that PC has none.
         self.assertEqual(found["192.168.50.10"], "192.168.50.1")
         self.assertEqual(found["192.168.140.1"], "")
         self.assertEqual(found["172.19.16.1"], "")
@@ -524,8 +498,6 @@ class WhichAdapterLeadsAnywhere(FixtureCase):
         self.assertEqual(found["192.168.56.1"], "")
 
     def test_the_ipv4_gateway_under_the_ipv6_one_is_still_read(self):
-        # ipconfig prints the IPv6 gateway on the label line and wraps the
-        # IPv4 one onto the line below it with no label of its own.
         text = ("Ethernet adapter Ethernet:\n\n"
                 "   IPv4 Address. . . . . . . . . . . : 192.168.50.10\n"
                 "   Default Gateway . . . . . . . . . : fe80::1%12\n"

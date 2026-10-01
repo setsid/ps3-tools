@@ -1,15 +1,3 @@
-"""The one currency the analysis layer deals in.
-
-Kept in its own module, separate from the rules that produce them and the report
-that renders them, so that all three can be written against it without any of
-them importing the others.
-
-normalise() accepts a Finding, a plain dict or anything with the right
-attributes. The presentation layer therefore does not care whether a finding
-came from this run's rules engine or out of an analysis/findings.json written by
-an older version of the tool.
-"""
-
 SEVERITIES = ("error", "warn", "info")
 
 SEVERITY_WORDS = {
@@ -18,8 +6,6 @@ SEVERITY_WORDS = {
     "info": "for information",
 }
 
-# Plain words for the window, where a column header has no room to explain
-# itself and "warn" on its own reads as more alarming than it is.
 SEVERITY_LABELS = {
     "error": "Problem",
     "warn": "Worth checking",
@@ -61,7 +47,6 @@ class Finding:
 
 
 def normalise(item):
-    """A Finding, whatever shape it arrived in."""
     if isinstance(item, Finding):
         return item
     if isinstance(item, dict):
@@ -78,7 +63,6 @@ def normalise(item):
 
 
 def sort_findings(findings):
-    """Most serious first, then by rule so the order is stable between runs."""
     return sorted((normalise(item) for item in findings),
                   key=lambda item: (SEVERITY_ORDER.get(item.severity, 9),
                                     item.rule_id, item.title))

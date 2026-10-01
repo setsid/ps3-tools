@@ -1,11 +1,3 @@
-"""Discovery tests.
-
-The scan is never run against a real subnet, here or anywhere else. Both of the
-things that would touch the network are parameters, and these tests pass fakes
-for both, so the whole of the search logic is exercised with nothing leaving the
-machine.
-"""
-
 from support import FixtureCase, fixture
 from ps3diag import discovery
 
@@ -39,12 +31,6 @@ class LocalAddresses(FixtureCase):
 
 
 class Interfaces(FixtureCase):
-    """Which wire the search is pointed at.
-
-    Every runner here is a canned string. Nothing shells out, nothing is sent,
-    and no subnet is ever scanned by these tests.
-    """
-
     def _windows(self, name):
         text = fixture("net", name)
         return discovery.local_interfaces(runner=lambda command: text)
@@ -56,15 +42,11 @@ class Interfaces(FixtureCase):
             runner=lambda command: routes if "route" in command else addresses)
 
     def test_the_real_lan_wins_because_it_has_the_default_gateway(self):
-        # The reported bug: this PC held 192.168.140.1 on a VMware adapter and
-        # the console was on 192.168.50.0/24 the whole time.
         interfaces = self._windows("ipconfig_failing_machine.txt")
         self.assertEqual(discovery.choose_subnets(interfaces),
                          ["192.168.50.10"])
 
     def test_the_gateway_beats_the_order_the_adapters_are_printed_in(self):
-        # The virtual adapters come first in ipconfig on that machine, so
-        # anything relying on order would still pick one of them.
         interfaces = self._windows("ipconfig_failing_machine.txt")
         self.assertEqual(interfaces[0].address, "172.29.64.1")
         self.assertFalse(interfaces[0].leads_out)
@@ -80,7 +62,6 @@ class Interfaces(FixtureCase):
     def test_with_no_default_route_every_plausible_subnet_is_searched(self):
         interfaces = self._windows("ipconfig_no_default_gateway.txt")
         chosen = discovery.choose_subnets(interfaces)
-        # Several, not one: picking one and reporting failure is the bug.
         self.assertGreater(len(chosen), 1)
         self.assertEqual(chosen[0], "192.168.50.10")
         self.assertIn("192.168.140.1", chosen)
@@ -101,8 +82,6 @@ class Interfaces(FixtureCase):
         self.assertIn("172.17.0.1", chosen)
 
     def test_a_host_only_adapter_is_deprioritised_and_never_excluded(self):
-        # .1 on its own subnet is the strongest tell there is, but a real LAN
-        # on 192.168.56.0/24 is unusual rather than impossible.
         for virtual in ("192.168.56.1", "192.168.140.1", "172.19.16.1"):
             self.assertEqual(
                 discovery.choose_subnets([virtual, "192.168.178.22"])[0],
@@ -110,7 +89,6 @@ class Interfaces(FixtureCase):
             self.assertEqual(discovery.choose_subnets([virtual]), [virtual])
 
     def test_a_gateway_beats_every_heuristic_against_it(self):
-        # A genuine LAN on VirtualBox's usual range, with the PC at .1 on it.
         real = discovery.Interface("192.168.56.1", "Ethernet",
                                    "192.168.56.254")
         virtual = discovery.Interface("192.168.1.20", "vEthernet")
@@ -146,8 +124,6 @@ class Interfaces(FixtureCase):
 
 
 class Scan(FixtureCase):
-    """Both network calls are injected, so nothing here opens a socket."""
-
     def setUp(self):
         self.webman = fixture("http", "root_147.html")
         self.router = fixture("http", "not_webman.html")
@@ -216,11 +192,6 @@ class Scan(FixtureCase):
         self.assertEqual(len(seen), 3)
 
     def test_a_silent_sweep_is_tried_once_more_and_reports_both(self):
-        # The retry exists because the first packet to an address nobody has
-        # spoken to waits on ARP, and a console can miss a short timeout
-        # because of it. Progress covers both sweeps: the search really is
-        # doing the work twice, and saying otherwise would be a lie about how
-        # long it will take.
         seen = []
         discovery.scan(["10.0.0.1", "10.0.0.2", "10.0.0.3"],
                        lambda host: None, connect=lambda host: False,
@@ -237,6 +208,5 @@ class Outcome(FixtureCase):
         self.assertEqual(discovery.describe_outcome(several)[0], "several")
         kind, message = discovery.describe_outcome([])
         self.assertEqual(kind, "none")
-        # The failure message has to tell a non-technical user what to check.
         for hint in ("switched on", "webMAN", "same router"):
             self.assertIn(hint, message)

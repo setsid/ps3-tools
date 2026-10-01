@@ -1,22 +1,9 @@
-"""The on-disk structures of an SCE file, read and written as big-endian.
-
-Field names follow scetool's own, because the point of comparison for every
-figure in here is what scetool prints. Where a field's meaning is not known it
-is named for its offset and carried through unchanged rather than guessed at:
-an unknown that is preserved costs nothing, and an unknown that is invented is
-a file a console refuses.
-
-Everything here is a plain reader or writer over bytes. Nothing in this module
-decrypts, so a file can be described before any key is in hand.
-"""
-
 import struct
 
 from .errors import NotAnSce, TruncatedFile, UnsupportedSce
 
-SCE_MAGIC = 0x53434500                                  # "SCE\0"
+SCE_MAGIC = 0x53434500
 
-# sce_header.header_type
 SCE_HEADER_SELF = 1
 SCE_HEADER_RVK = 2
 SCE_HEADER_PKG = 3
@@ -29,12 +16,9 @@ SCE_HEADER_NAMES = {
     SCE_HEADER_SPP: "SPP",
 }
 
-# self_header.header_type. 1 is a signed SELF; 3 is what retail application
-# SELFs carry. Both are read the same way.
 SELF_TYPE_LV0 = 1
 SELF_TYPE_APP = 3
 
-# app_info.self_type
 SELF_TYPES = {
     1: "LV0",
     2: "LV1",
@@ -46,13 +30,10 @@ SELF_TYPES = {
     8: "NPDRM",
 }
 
-# control_info.type
 CONTROL_FLAGS = 1
 CONTROL_DIGEST = 2
 CONTROL_NPDRM = 3
 
-# npdrm_info.licence_type. scetool spells these -b FREE and -b LOCAL, which
-# says nothing about which number it writes, so both are spelled out here.
 LICENCE_NETWORK = 1
 LICENCE_LOCAL = 2
 LICENCE_FREE = 3
@@ -63,7 +44,6 @@ LICENCE_NAMES = {
     LICENCE_FREE: "FREE",
 }
 
-# npdrm_info.app_type. scetool spells these -c EXEC, -c UPDATE and so on.
 APP_TYPES = {
     1: "SPRX",
     2: "EXEC",
@@ -73,15 +53,12 @@ APP_TYPES = {
     0x20: "USPRX",
 }
 
-NPDRM_MAGIC = 0x4E504400                                # "NPD\0"
+NPDRM_MAGIC = 0x4E504400
 
-# metadata_section_header.type
 SECTION_TYPE_SHDR = 1
 SECTION_TYPE_PHDR = 2
 SECTION_TYPE_SCEV = 3
 
-# section_info.encrypted / metadata_section_header.encrypted use different
-# numbers for the same idea, which is a trap worth naming rather than tidying.
 SECTION_INFO_ENCRYPTED = 1
 SECTION_INFO_PLAIN = 2
 METADATA_ENCRYPTED = 3
@@ -101,8 +78,6 @@ def _unpack(fmt, data, offset, path, field):
 
 
 class SceHeader:
-    """The 0x20 bytes every SCE file opens with."""
-
     SIZE = 0x20
     FORMAT = ">IIHHIQQ"
 
@@ -142,8 +117,6 @@ class SceHeader:
 
 
 class SelfHeader:
-    """The 0x50 bytes that say where everything else in a SELF lives."""
-
     SIZE = 0x50
     FORMAT = ">QQQQQQQQQQ"
 
@@ -174,8 +147,6 @@ class SelfHeader:
 
 
 class AppInfo:
-    """Authentication ID, vendor, SELF type and version. 0x20 bytes."""
-
     SIZE = 0x20
     FORMAT = ">QIIQQ"
 
@@ -200,19 +171,12 @@ class AppInfo:
 
     @property
     def version_text(self):
-        """The version as the four dotted parts scetool prints."""
         raw = self.version
         return "%02X.%02X.%02X.%02X" % ((raw >> 56) & 0xFF, (raw >> 48) & 0xFF,
                                         (raw >> 40) & 0xFF, (raw >> 32) & 0xFF)
 
 
 class SectionInfo:
-    """One entry per ELF program header. 0x20 bytes each.
-
-    unknown1 and unknown2 have no documented meaning. They are read, printed
-    and written back exactly as found.
-    """
-
     SIZE = 0x20
     FORMAT = ">QQIIII"
 
@@ -236,12 +200,6 @@ class SectionInfo:
 
 
 class SceVersionInfo:
-    """The SCE version block. 0x10 bytes.
-
-    unknown3 is carried through unchanged. It is zero in every file in the
-    corpus, which is not the same as knowing it must be.
-    """
-
     SIZE = 0x10
     FORMAT = ">IIII"
 
@@ -261,12 +219,6 @@ class SceVersionInfo:
 
 
 class ControlInfo:
-    """One control info block: a 0x10 byte head and a payload.
-
-    The payload is kept as raw bytes as well as parsed, because a block this
-    does not understand still has to come back out byte for byte.
-    """
-
     HEAD_SIZE = 0x10
     HEAD_FORMAT = ">IIQ"
 
@@ -306,13 +258,6 @@ class ControlInfo:
 
 
 class NpdrmInfo:
-    """The NPDRM control block, parsed out of a control info payload.
-
-    This is the block TrueAncestor drops and the BO2 Eboot-Self Builder fills
-    in wrongly. Losing it, or writing app type 0 into it, gives 8001000F on a
-    console that checks licences, so every field here is preserved exactly.
-    """
-
     SIZE = 0x80
     FORMAT = ">IIII48s16s16s16sQQ"
 
@@ -361,14 +306,6 @@ class NpdrmInfo:
 
 
 class MetadataInfo:
-    """The 0x40 bytes of key material that sit at metadata_offset + 0x20.
-
-    Encrypted with the per-revision key for a retail SELF, or derived from the
-    klicensee for an NPDRM one. The two padding fields are checked after
-    decryption: they are zero when the key was right, which is the only
-    self-check the format offers.
-    """
-
     SIZE = 0x40
 
     def __init__(self, key, key_pad, iv, iv_pad):
@@ -396,8 +333,6 @@ class MetadataInfo:
 
 
 class MetadataHeader:
-    """The 0x20 bytes describing how many sections and keys follow."""
-
     SIZE = 0x20
     FORMAT = ">QIIIIII"
 
@@ -422,8 +357,6 @@ class MetadataHeader:
 
 
 class MetadataSection:
-    """One 0x30 byte entry saying where a section's bytes are and how."""
-
     SIZE = 0x30
     FORMAT = ">QQIIIIIIII"
 
@@ -453,8 +386,6 @@ class MetadataSection:
 
 
 class ElfHeader:
-    """A 64-bit big-endian ELF header. The only kind a PS3 SELF carries."""
-
     SIZE = 0x40
     FORMAT = ">16sHHIQQQIHHHHHH"
 
@@ -499,8 +430,6 @@ class ElfHeader:
 
 
 class ProgramHeader:
-    """A 64-bit ELF program header. 0x38 bytes."""
-
     SIZE = 0x38
     FORMAT = ">IIQQQQQQ"
 
@@ -526,8 +455,6 @@ class ProgramHeader:
 
 
 class SectionHeader:
-    """A 64-bit ELF section header. 0x40 bytes."""
-
     SIZE = 0x40
     FORMAT = ">IIQQQQIIQQ"
 

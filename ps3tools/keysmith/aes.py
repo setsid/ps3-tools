@@ -1,21 +1,3 @@
-"""AES-128/192/256 in pure Python, enough for what SCE files need.
-
-The project depends on PySide6 and PyInstaller and nothing else, and a native
-crypto wheel is exactly the kind of thing that turns a working Windows build
-into a support thread. So this is written out here instead.
-
-Only three modes are needed: ECB for single-block key derivation, CBC for the
-small header blocks, and CTR for the bulk section data. CTR and CBC encryption
-need the forward cipher only; the inverse cipher is used on header-sized
-buffers, so the fast table-driven path is spent where it pays and the inverse
-stays plain.
-
-Speed matters here. A retail SELF is eleven megabytes and every byte of it goes
-through CTR twice in a round trip. The forward cipher is table driven, the
-keystream is built in blocks, and the exclusive-or is done on one big integer
-rather than byte by byte, which is several times quicker than a loop.
-"""
-
 import struct
 
 SBOX = bytes([
@@ -70,7 +52,6 @@ def _mul(a, b):
 
 
 def _build_tables():
-    """The four forward T-tables and the four inverse ones."""
     te = [[0] * 256 for _ in range(4)]
     td = [[0] * 256 for _ in range(4)]
     for index in range(256):
@@ -94,8 +75,6 @@ TD0, TD1, TD2, TD3 = TD
 
 
 class AES:
-    """One key, expanded once. Instances are cheap to keep and reuse."""
-
     BLOCK = 16
 
     def __init__(self, key):
@@ -106,8 +85,6 @@ class AES:
         self.rounds = {16: 10, 24: 12, 32: 14}[len(key)]
         self._round_keys = self._expand(self.key)
         self._inv_round_keys = None
-
-    # -- key schedule
 
     def _expand(self, key):
         words = list(struct.unpack(">%dI" % (len(key) // 4), key))
@@ -131,7 +108,6 @@ class AES:
         return words
 
     def _inverse_schedule(self):
-        """The inverse schedule, built the first time it is wanted."""
         if self._inv_round_keys is not None:
             return self._inv_round_keys
         keys = list(self._round_keys)
@@ -150,8 +126,6 @@ class AES:
                     ^ TD3[SBOX[word & 0xFF]])
         self._inv_round_keys = out
         return out
-
-    # -- one block
 
     def encrypt_block(self, block):
         return struct.pack(">4I", *self._encrypt_words(
@@ -226,7 +200,6 @@ class AES:
 
 
 def _xor(left, right):
-    """Exclusive-or of two equal-length byte strings, via one big integer."""
     size = len(left)
     if size == 0:
         return b""
@@ -235,7 +208,6 @@ def _xor(left, right):
 
 
 def xor_bytes(left, right):
-    """Exclusive-or of two equal-length byte strings."""
     if len(left) != len(right):
         raise ValueError(f"lengths differ: {len(left)} and {len(right)}")
     return _xor(bytes(left), bytes(right))
@@ -276,13 +248,6 @@ def cbc_decrypt(key, iv, data):
 
 
 def ctr_keystream(key, counter, length):
-    """length bytes of AES-CTR keystream from a 16-byte big-endian counter.
-
-    The counter increments over the whole 128 bits, which is what the PS3 does
-    and what scetool does. Rolling over only the low 64 would differ after
-    2**64 blocks and never in practice, but the whole-width version costs
-    nothing here.
-    """
     cipher = AES(key)
     value = int.from_bytes(counter, "big")
     pack = struct.pack
@@ -298,17 +263,10 @@ def ctr_keystream(key, counter, length):
 
 
 def ctr_crypt(key, counter, data):
-    """CTR is its own inverse, so this both encrypts and decrypts."""
     return _xor(bytes(data), ctr_keystream(key, counter, len(data)))
 
 
 def omac1(key, message):
-    """AES-OMAC1, which is AES-CMAC. Checked against the RFC 4493 vectors.
-
-    This is what the two NPDRM hashes are built on. It is here rather than in
-    a module of its own because it is a mode of the cipher above and nothing
-    else uses it.
-    """
     cipher = AES(key)
 
     def double(block):

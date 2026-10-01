@@ -1,16 +1,3 @@
-"""One collector per category. Each one is independent and none may abort a run.
-
-Every collector follows the same contract: it is handed a Context, it returns a
-CollectorResult, and it does not raise. A collector that finds nothing is not a
-failure, it is a result with no facts and a note saying what was tried. That
-distinction matters to the helper reading the zip, who needs to tell "this
-console has no crash reports" apart from "we never managed to ask".
-
-Raw responses are kept whatever happens to the parsing. On a webMAN version
-nobody here has seen the parsers will shrug, and the raw text is then the only
-thing in the zip worth having, so it must survive.
-"""
-
 import json
 import re
 import time
@@ -19,9 +6,6 @@ from . import parsers
 from .parsers import html_to_text, human_size
 from .regioncodes import describe_model, describe_name, tally_regions
 
-# Optional. A build without it collects everything else and identifies images by
-# their file name, which is what this falls back to on a console that will not
-# answer a ranged read anyway.
 try:
     from . import isoreader
 except ImportError:
@@ -32,65 +16,32 @@ PARTIAL = "partial"
 FAILED = "failed"
 SKIPPED = "skipped"
 
-# The eight folders webMAN looks in. Checked on every mounted device, because a
-# second drive holding the games is the normal arrangement rather than an odd
-# one.
 GAME_FOLDERS = ("PS3ISO", "PS2ISO", "PSXISO", "PSPISO", "BDISO", "DVDISO",
                 "GAMES", "PKG")
 
-# Where webMAN's own pages have lived across versions. Probed in order and the
-# ones that 404 cost a request each, which is why the list is short.
 ROOT_PATHS = ("/", "/index.ps3")
-# /sysinfo.ps3 and /info.ps3 were probed here until a real console answered 501
-# to both. They do not exist on webMAN 1.47.48q and are not requested.
 SYSTEM_PATHS = ("/cpursx.ps3",)
 
 MAX_CRASH_FILES = 20
 MAX_GAME_ENTRIES = 2000
-# Installed titles get a listing each, so this is a request budget rather than a
-# storage one. Sixty covers any normal console and stops a machine with a
-# thousand folders in /dev_hdd0/game from turning one category into the run.
 MAX_INSTALLED_TITLES = 60
-# One listing per user folder, so this is a request budget for the same reason
-# as the one above: webMANftpd opens a fresh data connection per listing and
-# hangs up when it has had too many of them in quick succession. Sixteen is
-# well past the number of local users anybody sets up, so reaching it means
-# something other than the console has been writing under /dev_hdd0/home.
 MAX_USER_FOLDERS = 16
 
-# A directory under /dev_hdd0/game named like a title. Patches, homebrew and
-# webMAN's own folders live there too and are not worth a listing each.
 TITLE_DIR = re.compile(r"^[A-Z]{4}\d{5}$")
 
-# Where the console keeps one folder per local user.
 HOME_ROOT = "/dev_hdd0/home"
 
-# A user folder is eight digits and nothing else, which is how the console
-# names them from 00000001 up. Anything else under /dev_hdd0/home was put there
-# by something other than the console, so it is recorded and not descended
-# into.
 USER_DIR = re.compile(r"^\d{8}$")
 
-# The file the Black Ops 1 stats fix reads the account ID out of. Named here so
-# that the collector can say whether it is there without ever opening it.
 NP_CACHE = "np_cache.dat"
 
 
 class RunExpired(Exception):
-    """The whole-run timeout went by. Collectors turn this into a result."""
+    pass
 
 
 class RunStopped(Exception):
-    """The user pressed Stop.
-
-    Raised from inside the long loops rather than only between collectors. A
-    Stop that waits for the game inventory to finish is not a Stop: on a
-    console with two dozen disc images that wait is minutes long, and the one
-    thing the user wanted was for it to end now.
-
-    It is not a failure. A collector that catches this keeps everything it had
-    already collected and says it was stopped.
-    """
+    pass
 
 
 class CollectorResult:
@@ -101,15 +52,9 @@ class CollectorResult:
         self.facts = {}
         self.artefacts = []
         self.notes = []
-        # Listings that failed for a reason other than not existing. Kept apart
-        # from notes so a collector can tell "there is nothing there" from
-        # "I could not look", which are opposite conclusions.
         self.faults = []
         self.error = None
         self.seconds = 0.0
-        # Set when the user stopped this category part way through. Kept apart
-        # from the status because a stopped category still holds everything it
-        # had collected, and that is not the same thing as a failure.
         self.stopped = False
 
     def artefact(self, name, text):
@@ -120,8 +65,6 @@ class CollectorResult:
         self.notes.append(message)
 
     def settle(self, got_something):
-        """ok when something was parsed, partial when the console answered but
-        nothing could be read out of it, failed when it did not answer."""
         if self.status == FAILED:
             return self
         if got_something:
@@ -134,11 +77,6 @@ class CollectorResult:
         else:
             self.status = FAILED
             if not self.error:
-                # "Nothing answered" is only true when nothing answered. When
-                # something did and this tool could not cope with the reply,
-                # saying so sends the reader at the fault rather than at their
-                # network: a decode error reported as silence cost a real
-                # afternoon.
                 self.error = (f"Nothing could be collected. {self.notes[0]}"
                               if self.notes else "Nothing answered.")
         return self
@@ -162,31 +100,14 @@ class Context:
             raise RunExpired("the overall time limit was reached")
 
     def check_stopped(self):
-        """Raises RunStopped as soon as the user has asked for the run to end.
-
-        The twin of check_deadline, and called in the same places: anywhere a
-        loop can run for more than a second or two on its own.
-        """
         if self._should_stop is not None and self._should_stop():
             raise RunStopped("stopped at your request")
 
     def progress(self, message):
-        """Says what is being done right now. A no-op when nobody is listening.
-
-        Deliberately free text rather than a percentage. A collection is a list
-        of named things being read off a console, and "reading image 9 of 24"
-        answers the question a waiting user actually has; a bar at 37 per cent
-        does not.
-        """
         if self._progress is not None:
             self._progress(message)
 
     def fetch(self, paths):
-        """Responses for these paths, fetched at most once each per run.
-
-        Half the collectors want something off the root page and refetching it
-        for each of them would triple the run on a console that is already slow.
-        """
         wanted = [path for path in paths if path not in self._fetched]
         for response in self.http.try_all(wanted):
             self._fetched[response.path] = response
@@ -194,7 +115,6 @@ class Context:
                 if path in self._fetched]
 
     def text_of(self, paths):
-        """Those same responses flattened to text and joined."""
         return "\n".join(html_to_text(response.body)
                           for response in self.fetch(paths) if response.ok)
 
@@ -202,12 +122,6 @@ class Context:
         return self.text_of(ROOT_PATHS)
 
     def ftp_or_none(self, result):
-        """The shared FTP connection, or None with the reason recorded once.
-
-        The first collector to need FTP pays for the connection and every later
-        one reuses it. If it could not be opened, the reason is remembered so
-        six collectors do not each spend the timeout rediscovering it.
-        """
         if self.ftp is None:
             result.note("FTP was not available, so nothing needing a "
                         "directory listing could be collected.")
@@ -226,7 +140,6 @@ class Context:
 
 
 def _artefact_name(path):
-    """A path turned into a flat, safe file name for inside the zip."""
     name = path.strip("/").replace("/", "-") or "root"
     return name
 
@@ -237,7 +150,6 @@ def _reason(exc):
 
 
 def _note_stopped(result):
-    """Records a stop once, however many loops inside a collector saw it."""
     if result.stopped:
         return
     result.stopped = True
@@ -245,19 +157,10 @@ def _note_stopped(result):
                 "collected before that point is kept and is in this file.")
 
 
-# A directory that is simply not there answers 550, and most consoles do not
-# have all eight game folders on all four devices. Those are expected and are
-# not worth a line in the report; anything else is.
 _MISSING = re.compile(r"(?i)\b550\b|no such|not found|cannot find")
 
 
 def _listing(ctx, result, path, artefact_name, quiet_if_missing=False):
-    """LIST one directory, keep the raw output, hand back parsed entries.
-
-    A failure that is not simply "the directory is not there" is recorded on
-    the result as a fault, so a later summary can tell the difference between
-    a console with no game folders and a tool that could not read them.
-    """
     ftp = ctx.ftp_or_none(result)
     if ftp is None:
         return None
@@ -281,10 +184,7 @@ def _listing(ctx, result, path, artefact_name, quiet_if_missing=False):
     return entries
 
 
-# --- system ----------------------------------------------------------------
-
 def collect_system(ctx):
-    """Firmware, CFW, the console's own model and how hot it is."""
     result = CollectorResult("system", "System and firmware")
     text_parts = []
     ctx.progress("Reading the webMAN pages")
@@ -313,8 +213,6 @@ def collect_system(ctx):
         facts["model_shipped_capacity"] = model["shipped_capacity"]
         facts["ps2_compatibility"] = model["ps2_compatibility"]
 
-    # The exact build number only lives in dev_flash, and it is the one thing
-    # that distinguishes two consoles both reporting "4.93 CEX".
     ftp = ctx.ftp_or_none(result)
     if ftp is not None:
         facts.update(parsers.parse_ftp_banner(getattr(ftp, "banner", "")))
@@ -339,20 +237,11 @@ def collect_system(ctx):
     result.facts = {key: value for key, value in facts.items()
                     if value not in (None, "", [])}
     if result.facts:
-        # An unknown firmware kind is kept as an empty string where every
-        # other blank is dropped, because a reader of facts.json has to be
-        # able to tell a console whose firmware line could not be read from
-        # one this tool read as stock official firmware. The key is only
-        # added once the page gave something, so that a console that answered
-        # nothing at all still settles as a failed collection.
         result.facts.setdefault("firmware_kind", "")
     return result.settle(bool(result.facts))
 
 
-# --- storage ---------------------------------------------------------------
-
 def collect_storage(ctx):
-    """What is mounted, how big it is and how full."""
     result = CollectorResult("storage", "Storage and devices")
     devices = parsers.parse_storage(ctx.root_text())
     by_name = {device["device"]: device for device in devices}
@@ -363,15 +252,10 @@ def collect_storage(ctx):
             if entry["kind"] != "directory":
                 continue
             name = entry["name"].lower()
-            # dev_flash is the system partition. It is not storage the owner
-            # can use and listing it only invites someone to go poking at it.
             if name.startswith("dev_") and name != "dev_flash":
                 by_name.setdefault(name, {"device": name})
                 by_name[name]["present_over_ftp"] = True
 
-    # A top level listing per device is the closest thing webMAN offers to a
-    # partition layout, and it is what says whether the game folders exist at
-    # all before the inventory goes looking for them.
     for name in sorted(by_name):
         if name in ("dev_flash", "dev_bdvd"):
             continue
@@ -393,10 +277,7 @@ def collect_storage(ctx):
     return result.settle(bool(by_name))
 
 
-# --- plugins ---------------------------------------------------------------
-
 def collect_plugins(ctx):
-    """boot_plugins.txt and whatever is sitting in the plugins folders."""
     result = CollectorResult("plugins", "Plugins")
     listed = {}
     ftp = ctx.ftp_or_none(result)
@@ -423,8 +304,6 @@ def collect_plugins(ctx):
                       "kind": item["kind"]}
                      for item in entries]
 
-    # The root page names the plugins it has loaded in most versions. Matching
-    # those against the file list is how an unloaded plugin gets spotted.
     loaded = sorted(_sprx_names(ctx.root_text()))
 
     facts = {}
@@ -461,10 +340,7 @@ def _sprx_names(text):
             re.finditer(r"(?i)[\w.&'()-]+\.sprx", text or "")}
 
 
-# --- crash reports ---------------------------------------------------------
-
 def collect_crash_reports(ctx):
-    """Everything under /dev_hdd0/crash_report/, contents included."""
     result = CollectorResult("crash_reports", "Crash reports")
     entries = _listing(ctx, result, "/dev_hdd0/crash_report/",
                        "crash_reports/listing.txt")
@@ -508,31 +384,7 @@ def collect_crash_reports(ctx):
     return result.settle(True)
 
 
-# --- user accounts ---------------------------------------------------------
-
 def collect_accounts(ctx):
-    """The local user folders under /dev_hdd0/home, and what is in each one.
-
-    One level down and no further. That is enough to answer the question this
-    was added for: the Black Ops 1 stats fix reads np_cache.dat out of one of
-    these folders, and a user was told no account had that file while it was
-    sitting at /dev_hdd0/home/00000001/np_cache.dat. Nothing in the dump could
-    say which of the two was wrong, because nothing in the dump had looked.
-
-    No file here is ever opened, and that is a privacy decision rather than a
-    performance one. np_cache.dat carries the account ID and the online ID, and
-    localusername holds the name the console shows for a local user. Both are
-    exactly the sort of thing that must not turn up in a zip somebody posts in
-    a Discord, and neither is needed to answer the question. Names, sizes and
-    dates are collected rather than contents.
-
-    Everything this writes says "account" where the console would say "user".
-    That is redaction.py talking: its online ID rule treats a bare "user" as a
-    label and replaces the word after it, so a title of "User accounts" comes
-    out of the zip as "User [ONLINE-ID-95cca5a0]". The rule is loose on
-    purpose and catching a real online ID matters more than the wording here,
-    so the wording moved.
-    """
     result = CollectorResult("accounts", "Accounts")
     entries = _listing(ctx, result, f"{HOME_ROOT}/", "accounts/listing.txt")
     if entries is None:
@@ -577,17 +429,10 @@ def collect_accounts(ctx):
                 if cache is not None:
                     row["np_cache_size"] = cache["size"]
                     row["np_cache_modified"] = cache["modified"]
-            # A folder that would not list carries no has_np_cache at all.
-            # Recording False there would be the very answer that started this:
-            # "no account has np_cache.dat" said about a folder nobody read.
             rows.append(row)
     except RunStopped:
         _note_stopped(result)
 
-    # user_count is what the home listing showed, and users is the folders
-    # that were then looked inside. The two differ only when the budget above
-    # or a stop cut the walk short, and a reader who is counting accounts
-    # should be counting the first of them.
     result.facts = {
         "path": HOME_ROOT,
         "user_count": found,
@@ -605,17 +450,7 @@ def collect_accounts(ctx):
     return result.settle(True)
 
 
-# --- game inventory --------------------------------------------------------
-
 def collect_games(ctx):
-    """Names, sizes and region codes. No file contents are ever fetched.
-
-    Three phases, and each one keeps what it had if the user stops part way
-    through: the folder listings, the installed titles, and, only when it was
-    asked for, reading the identity out of every disc image. That last phase is
-    the slow one by a wide margin, which is why it is opt-in rather than part
-    of what "game inventory" means.
-    """
     result = CollectorResult("games", "Game inventory")
     devices = ctx.options.get("devices") or ["dev_hdd0"]
     folders = {}
@@ -626,8 +461,6 @@ def collect_games(ctx):
     except RunStopped:
         _note_stopped(result)
 
-    # Each later phase is skipped once a stop has been seen, and each one
-    # catches its own stop so that what it had already read is kept.
     installed = []
     identified = 0
     if not result.stopped:
@@ -659,20 +492,12 @@ def collect_games(ctx):
                     "reasons are listed above.")
     result.settle(bool(folders))
     if result.stopped and result.status == FAILED:
-        # Being stopped before anything was read is not the console failing to
-        # answer, and reporting it as one sends the reader looking for a fault
-        # that is not there.
         result.status = SKIPPED
         result.error = None
     return result
 
 
 def _walk_game_folders(ctx, result, devices, folders, all_names):
-    """The eight folders on every device, listed. Fills folders and all_names.
-
-    Written to mutate what it is handed rather than to return it, so a stop
-    part way through leaves the caller holding everything listed so far.
-    """
     for index, device in enumerate(devices, 1):
         ctx.progress(f"Device {index} of {len(devices)}: {device}")
         for folder in GAME_FOLDERS:
@@ -723,14 +548,6 @@ def _walk_game_folders(ctx, result, devices, folders, all_names):
 
 
 def _installed_titles(ctx, result):
-    """What is installed under /dev_hdd0/game, and what is inside each one.
-
-    Separate from the eight game folders because it is a different shape: these
-    are installed titles rather than disc images, and the file that matters is
-    the executable inside USRDIR rather than the folder itself. Listing it is
-    what lets the patch state of a known fix be reported at all; without it
-    every answer is "cannot tell".
-    """
     entries = _listing(ctx, result, "/dev_hdd0/game/",
                        "games/dev_hdd0-game.txt", quiet_if_missing=True)
     if not entries:
@@ -767,12 +584,6 @@ def _installed_titles(ctx, result):
 
 
 def _iso_entries(rows):
-    """The rows isoreader would actually open, so a count can be honest.
-
-    identify_isos skips anything that is not a file ending .iso, and a progress
-    line that counted the folder games alongside them would say "image 30 of
-    48" on a console holding eighteen of each.
-    """
     out = []
     for row in rows:
         name = row.get("name") or ""
@@ -783,21 +594,6 @@ def _iso_entries(rows):
 
 
 def _identify_images(ctx, result, folders):
-    """Reads the real identity out of each disc image, a few blocks at a time.
-
-    File names lie: renamed folders, wrong region in brackets, a dump of one
-    game sitting under another's name. A few aligned blocks out of the image
-    settle it, and a mismatch between the two is the single most useful thing
-    this collector produces. Nothing is ever downloaded whole.
-
-    Off unless it was asked for. Every image costs a connection, a seek and a
-    few reads on a console that may be busy, and on a shelf of two dozen games
-    that is minutes rather than seconds: long enough that it has to be the
-    user's choice rather than the default.
-
-    Failure here costs the identification and nothing else. The inventory is
-    already built by the time this runs.
-    """
     if isoreader is None or not ctx.options.get("identify_isos", False):
         return 0
     ftp = ctx.ftp_or_none(result)
@@ -816,10 +612,6 @@ def _identify_images(ctx, result, folders):
 
     reader = isoreader.reader_for(ftp)
     images = []
-    # One image per call, with the run's byte budget carried down by hand, so
-    # that identifying them one at a time still costs the console no more than
-    # identifying them in one call did. The loop has to be on this side of the
-    # boundary for a stop or a progress line to happen between images at all.
     budget = isoreader.DEFAULT_TOTAL_BUDGET
     try:
         for index, row in enumerate(rows, 1):
@@ -856,10 +648,7 @@ def _identify_images(ctx, result, folders):
     return sum(1 for row in images if row.get("title_id"))
 
 
-# --- network ---------------------------------------------------------------
-
 def collect_network(ctx):
-    """What the console says about its own connection."""
     result = CollectorResult("network", "Network")
     ctx.check_deadline()
     text = ctx.text_of(ROOT_PATHS + SYSTEM_PATHS)
@@ -871,10 +660,6 @@ def collect_network(ctx):
                     "network settings on any page that answered. Nothing is "
                     "wrong with the console.")
 
-    # Whatever the pages do or do not say, the address the tool reached the
-    # console on is known for certain, and so is whether FTP answered. On
-    # webMAN 1.47.48q that is the whole of what can be established, and saying
-    # it is better than an empty section that reads like a failure.
     host = ctx.options.get("host")
     if host:
         facts.setdefault("reached_at", host)
@@ -887,10 +672,7 @@ def collect_network(ctx):
     return result.settle(bool(facts))
 
 
-# --- webMAN configuration --------------------------------------------------
-
 def collect_webman_config(ctx):
-    """webMAN's version and its own settings, read without submitting the form."""
     result = CollectorResult("webman_config", "webMAN configuration")
     facts = {}
     identity = parsers.parse_identity(ctx.root_text())
@@ -924,9 +706,6 @@ def collect_webman_config(ctx):
     return result.settle(bool(facts))
 
 
-# Order matters: system first so the summary has a console to describe, games
-# last because it is much the slowest and a run that runs out of time should
-# lose the inventory rather than the firmware version.
 CATEGORIES = (
     ("system", "System and firmware", collect_system),
     ("storage", "Storage and devices", collect_storage),

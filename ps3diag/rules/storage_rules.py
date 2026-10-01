@@ -1,10 +1,3 @@
-"""Rules about the drives themselves.
-
-Every one of these starts by asking whether storage was actually collected.
-"No USB drive is mounted" and "we never got to look" lead to opposite advice,
-and the second one is the common case on a console where FTP was switched off.
-"""
-
 from ..findings import Finding
 from .engine import rule
 from .inference import (describe_device, device_records, files_by_device,
@@ -12,20 +5,13 @@ from .inference import (describe_device, device_records, files_by_device,
                         is_internal, is_usb, oversize_files, prepntfs_evidence,
                         size_of, split_part, title_rows)
 
-# Mounting a PS2 game copies it to the internal drive first, so the internal
-# drive needs room for the largest one plus a little. A gigabyte of headroom is
-# a guess, chosen to be smaller than any game and larger than the odds and ends
-# a mount leaves behind.
 PS2_HEADROOM_BYTES = 1024 ** 3
 
-# Used when no PS2 game on the drive recorded a size. A dual layer DVD is
-# 8.5 GB, so this is that plus the same headroom, rounded up.
 PS2_FALLBACK_NEED_BYTES = 10 * 1024 ** 3
 
 
 @rule("usb-not-mounted", category="storage")
 def usb_not_mounted(artefact_set):
-    """A USB drive the console names but cannot read anything from."""
     if not artefact_set.collected("storage"):
         return None
     devices = device_records(artefact_set)
@@ -62,7 +48,6 @@ def usb_not_mounted(artefact_set):
 
 
 def _looks_mounted(device):
-    """Anything at all came back about this drive's contents or capacity."""
     if device.get("free_bytes") is not None:
         return True
     if device.get("total_bytes") is not None:
@@ -73,23 +58,11 @@ def _looks_mounted(device):
 
 
 def _storage_is_informative(devices):
-    """True when at least one drive reported something.
-
-    Guards the rule above against a run where nothing could be read from any
-    drive: that is a collection failure and saying every USB drive is broken
-    would be exactly the mistake the schema warns about.
-    """
     return any(_looks_mounted(device) for device in devices)
 
 
 @rule("folder-games-on-ntfs", category="games")
 def folder_games_on_ntfs(artefact_set):
-    """Games saved as folders on an external drive that is not FAT32.
-
-    webMAN does not report the format of a drive, so this fires only when
-    something else in the set rules FAT32 out, and the finding says what that
-    something was.
-    """
     if not artefact_set.collected("games"):
         return None
     games = [entry for entry in folder_format_games(artefact_set)
@@ -100,8 +73,6 @@ def folder_games_on_ntfs(artefact_set):
     by_device = files_by_device(artefact_set)
     prepntfs = prepntfs_evidence(artefact_set)
     findings = []
-    # Kept in inventory order rather than sorted: a device name can come
-    # through as None, and sorting a set holding one against strings throws.
     seen = []
     for entry in games:
         if entry.get("device") not in seen:
@@ -137,7 +108,6 @@ def folder_games_on_ntfs(artefact_set):
 
 
 def _not_fat32_reason(entries, prepntfs):
-    """Why we think a drive is not FAT32, in words, or (None, None)."""
     big = oversize_files(entries)
     if big:
         name = big[0].get("name")
@@ -154,7 +124,6 @@ def _not_fat32_reason(entries, prepntfs):
 
 @rule("file-too-big-for-fat32", category="games")
 def file_too_big_for_fat32(artefact_set):
-    """A file over 4 GB on a drive that everything else says is FAT32."""
     if not artefact_set.collected("games"):
         return None
     findings = []
@@ -162,7 +131,7 @@ def file_too_big_for_fat32(artefact_set):
     for device in sorted(grouped, key=str):
         entries = grouped[device]
         if not has_split_sets(entries):
-            continue  # nothing here suggests the drive is FAT32
+            continue
         big = oversize_files(entries)
         if not big:
             continue
@@ -193,12 +162,6 @@ def file_too_big_for_fat32(artefact_set):
 
 
 def _number(value):
-    """A count of bytes, or None when the fact is not one.
-
-    Sizes arrive from a parser rather than from the console, so a rule that
-    compares them without checking would fall over on the day a parser hands
-    one back as a string.
-    """
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     return int(value)
@@ -213,7 +176,6 @@ def _first_split_name(entries):
 
 @rule("internal-space-low-for-ps2", category="storage")
 def internal_space_low_for_ps2(artefact_set):
-    """PS2 games on a USB drive, not enough room on the console to copy one."""
     if not (artefact_set.collected("storage")
             and artefact_set.collected("games")):
         return None

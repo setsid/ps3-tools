@@ -1,13 +1,3 @@
-"""Named consoles, and the settings file moving to the user's own folder.
-
-Somebody with two PS3s on one network was shown one console's remembered games
-against the other, because everything per-console was keyed by IP address and
-both consoles take whatever the router hands them.
-
-Nothing here touches a network or a real settings file: profiles is pure data
-over a dictionary, and the path tests use a temporary folder.
-"""
-
 import json
 import os
 import shutil
@@ -22,17 +12,13 @@ from ps3tools import profiles
 
 
 class UpgradingFromOneConsole(unittest.TestCase):
-    """A settings file that only ever knew one address."""
-
     def test_the_saved_address_becomes_the_first_console(self):
-        # Nobody is asked to set up something they already had.
         settings = {"host": "192.168.50.95"}
         key = profiles.ensure(settings)
         self.assertTrue(key)
         current = profiles.current(settings)
         self.assertEqual(current["host"], "192.168.50.95")
         self.assertEqual(current["name"], profiles.DEFAULT_NAME)
-        # A profile made for it is not the same as the user having saved it.
         self.assertFalse(current["named"])
         self.assertFalse(profiles.is_saved(settings, "192.168.50.95"))
 
@@ -53,8 +39,6 @@ class TwoConsolesOnOneNetwork(unittest.TestCase):
                                     name="Bedroom")
 
     def test_each_console_keeps_its_own_state(self):
-        # The whole point. One console's remembered games must never be shown
-        # against the other.
         profiles.state(self.settings, self.living)["updates_seen"] = ["a"]
         profiles.state(self.settings, self.bedroom)["updates_seen"] = ["b"]
         self.assertEqual(
@@ -63,7 +47,6 @@ class TwoConsolesOnOneNetwork(unittest.TestCase):
             profiles.state(self.settings, self.bedroom)["updates_seen"], ["b"])
 
     def test_state_is_filed_by_profile_rather_than_by_address(self):
-        # A DHCP lease changes and the console is still the same console.
         profiles.state(self.settings, self.living)["updates_seen"] = ["a"]
         profiles.set_host(self.settings, self.living, "192.168.50.200")
         profiles.select(self.settings, self.living)
@@ -109,13 +92,10 @@ class TwoConsolesOnOneNetwork(unittest.TestCase):
 
 
 class AskingAboutAConsoleWeDoNotKnow(unittest.TestCase):
-    """A different address must not quietly move an existing console."""
-
     def test_an_unknown_address_is_not_claimed_by_the_current_console(self):
         settings = {"host": "192.168.50.95"}
         key = profiles.ensure(settings)
         self.assertEqual(profiles.for_host(settings, "192.168.50.96"), "")
-        # The console that was there is still where it was.
         self.assertEqual(profiles.all_profiles(settings)[key]["host"],
                          "192.168.50.95")
 
@@ -127,7 +107,6 @@ class AskingAboutAConsoleWeDoNotKnow(unittest.TestCase):
         self.assertEqual(profiles.for_host(settings, "192.168.50.42"), other)
 
     def test_a_console_coming_back_on_a_new_lease_is_still_itself(self):
-        # ensure() is the wider question and is allowed to move the address.
         settings = {"host": "192.168.50.95"}
         key = profiles.ensure(settings)
         self.assertEqual(profiles.ensure(settings, host="192.168.50.200"), key)
@@ -136,21 +115,17 @@ class AskingAboutAConsoleWeDoNotKnow(unittest.TestCase):
 
 
 class RememberedGamesFollowTheConsole(unittest.TestCase):
-    """The remembered list moves out from under the address it was filed by."""
-
     def entry(self):
         return {"checked": "2026-09-15T10:00:00",
                 "titles": [{"title_id": "BLES01717", "behind": True}]}
 
     def test_a_list_kept_under_an_address_is_carried_across(self):
-        # Upgrading must not lose somebody's remembered games.
         from ps3tools import updates
         settings = {"host": "192.168.50.95",
                     "updates_seen": {"192.168.50.95": self.entry()}}
         found = updates.remembered_scan(settings, "192.168.50.95")
         self.assertIsNotNone(found)
         self.assertEqual(updates.titles_behind(found), ["BLES01717"])
-        # And it is filed under the console now, with the old key cleared.
         self.assertNotIn("updates_seen", settings)
         self.assertIn(profiles.current_id(settings),
                       settings.get("console_state", {}))
@@ -165,8 +140,6 @@ class RememberedGamesFollowTheConsole(unittest.TestCase):
 
 
 class RubbishInTheSettingsFile(unittest.TestCase):
-    """A file edited by hand, or written by an older build."""
-
     def test_nothing_here_raises_on_nonsense(self):
         for settings in ({"consoles": "not a dict"},
                          {"consoles": {"a": "not a dict"}},
@@ -181,8 +154,6 @@ class RubbishInTheSettingsFile(unittest.TestCase):
 
 
 class WhereTheSettingsFileLives(unittest.TestCase):
-    """In the user's own folder, and moved there from beside the exe."""
-
     def setUp(self):
         self.folder = tempfile.mkdtemp(prefix="ps3-config-test-")
         self.addCleanup(shutil.rmtree, self.folder, True)
@@ -206,8 +177,6 @@ class WhereTheSettingsFileLives(unittest.TestCase):
         self.assertEqual(config.candidate_paths()[0], config.settings_path())
 
     def test_a_file_beside_the_exe_is_moved_rather_than_copied(self):
-        # Moved, so a later run cannot read a stale copy and put back an
-        # address the user has since changed.
         self.write(self.beside, config.FILENAME, {"ip": "192.168.50.95"})
         moved = config.migrate()
         self.assertEqual(moved, config.settings_path())
@@ -216,7 +185,6 @@ class WhereTheSettingsFileLives(unittest.TestCase):
             self.assertEqual(json.load(handle)["ip"], "192.168.50.95")
 
     def test_migrating_never_overwrites_what_is_already_there(self):
-        # The user folder's copy is the current one by definition.
         self.write(self.beside, config.FILENAME, {"ip": "old"})
         self.write(self.user, config.FILENAME, {"ip": "current"})
         self.assertIsNone(config.migrate())
@@ -234,8 +202,6 @@ class WhereTheSettingsFileLives(unittest.TestCase):
             config.settings_path(shell_app.SETTINGS_FILE)))
 
     def test_a_folder_that_cannot_be_written_is_survived(self):
-        # Failing to move a settings file costs a saved address. Failing to
-        # start costs everything.
         self.write(self.beside, config.FILENAME, {"ip": "192.168.50.95"})
         with mock.patch.object(config.shutil, "move",
                                side_effect=OSError("read only")):

@@ -1,14 +1,3 @@
-"""The home screen and the icon set it is drawn with.
-
-Runs headless:
-
-    QT_QPA_PLATFORM=offscreen python3 -m unittest discover -s tests
-
-The icons are vector art rendered at run time, so "it renders" is not a thing
-that can be taken on trust: every one of them is rasterised here and looked at,
-because an SVG with a typo in it renders as a perfectly valid empty square.
-"""
-
 import os
 import sys
 import unittest
@@ -42,7 +31,6 @@ def setUpModule():
 
 
 def ink_pixels(pixmap):
-    """Every pixel with something drawn in it."""
     image = pixmap.toImage()
     found = []
     for y in range(image.height()):
@@ -53,10 +41,7 @@ def ink_pixels(pixmap):
     return found
 
 
-# --- the icon set ----------------------------------------------------------
-
 class IconTests(unittest.TestCase):
-
     def setUp(self):
         icons.clear_cache()
 
@@ -73,8 +58,6 @@ class IconTests(unittest.TestCase):
                 pixmap = icons.pixmap(name, "#12161d", size)
                 self.assertEqual(pixmap.width(), size, name)
                 drawn = ink_pixels(pixmap)
-                # A stroke on a 24 unit grid covers a good part of the box; a
-                # handful of pixels would mean a path that failed to parse.
                 self.assertGreater(len(drawn), size,
                                    f"{name} at {size} is all but empty")
 
@@ -94,8 +77,6 @@ class IconTests(unittest.TestCase):
                 self.assertGreater(pixel.red(), pixel.blue(), name)
 
     def test_both_theme_extremes_are_legible(self):
-        # The one thing a drawn icon can get wrong that a glyph cannot: being
-        # stroked in a colour that is not there in the other palette.
         for mode in ("light", "dark"):
             theme = AppTheme(mode)
             ground = QColor(theme.colour("surface"))
@@ -117,11 +98,8 @@ class IconTests(unittest.TestCase):
     def test_a_screen_key_picks_its_own_icon(self):
         self.assertEqual(icons.for_key("diagnostics"), "diagnostics")
         self.assertIn(icons.for_key("bo2"), icons.names())
-        # Nothing recognisable leaves the card to its two letter tile.
         self.assertEqual(icons.for_key("zz", "Zz"), "")
 
-
-# --- the home screen -------------------------------------------------------
 
 class FirstScreen(Screen):
     key = "first"
@@ -148,7 +126,6 @@ class RegisteredScreen(FirstScreen):
 
 
 class LauncherCase(unittest.TestCase):
-
     def setUp(self):
         self._saved = registry.screens()
         registry.clear()
@@ -176,27 +153,11 @@ class FixScreen(FirstScreen):
 
 
 class TheSections(LauncherCase):
-    """The home screen is sections, and a screen says which one it is in.
-
-    The three fixes are the only part of this program that writes to a
-    console and each one is for a single game; the rest is about the console
-    itself. That was said inside each tool and nowhere on the page somebody
-    chooses from, so the page says it now.
-    """
-
     def visible_sections(self):
-        """Sections not hidden, asked in a way that works off screen.
-
-        isVisible is False for every child of a launcher that has not been
-        shown, so it cannot tell a hidden section from one on an unshown
-        page. isHidden answers what this is about, which is whether the
-        section was hidden on purpose.
-        """
         return [section.group.key for section in self.launcher.sections
                 if not section.isHidden()]
 
     def test_the_default_on_the_published_screen_is_a_section_that_exists(self):
-        """A default that drifted would file every new tool nowhere."""
         self.assertEqual(Screen.group, registry.DEFAULT_GROUP)
         self.assertIsNotNone(registry.group_for(Screen.group))
 
@@ -208,7 +169,6 @@ class TheSections(LauncherCase):
         self.assertEqual([card.key for card in tools.cards], ["first"])
 
     def test_a_section_with_nothing_in_it_is_not_drawn_at_all(self):
-        """A heading over a hole reads as half the program failing to load."""
         self.launcher.rebuild([FirstScreen, SecondScreen])
         self.assertEqual(self.visible_sections(), ["tools"])
         self.launcher.rebuild([FixScreen])
@@ -230,8 +190,6 @@ class TheSections(LauncherCase):
                 self.assertIn(group.blurb, words)
 
     def test_moving_a_card_to_another_section_rebuilds_the_grid(self):
-        """The rebuild is skipped when nothing on a card's face changed, and
-        which section it is in has to count as changed."""
         self.launcher.rebuild([FirstScreen])
         before = self.launcher.cards[0]
         moved = type("MovedScreen", (FirstScreen,), {"group": "fixes"})
@@ -252,15 +210,11 @@ class TheSections(LauncherCase):
 
 
 class LauncherTests(LauncherCase):
-
     def test_a_card_per_screen_passed_in(self):
         self.launcher.rebuild([FirstScreen, SecondScreen])
         self.assertEqual(self.launcher.card_keys(), ["first", "second"])
 
     def test_the_snapshot_wins_over_the_registry(self):
-        # The navigation bug this guards: the registry is a mutable global and
-        # the launcher must draw what the window resolved, not what is in it
-        # by the time the user comes back from a tool.
         self.launcher.rebuild([FirstScreen])
         self.assertEqual(self.launcher.card_keys(), ["first"])
         registry.clear()
@@ -325,15 +279,6 @@ class LauncherTests(LauncherCase):
 
 
 class LauncherOnScreenTests(LauncherCase):
-    """A rebuild of a launcher that is already on screen.
-
-    The home screen came back with a heading, a paragraph and no cards after a
-    visit to a tool. The cards were all there, correctly sized and reporting
-    themselves visible; the grid host around them had been measured while they
-    were still hidden, been pinned to a fixed height of nought, and never
-    measured again. Everything here is therefore about paint, not bookkeeping.
-    """
-
     def setUp(self):
         super().setUp()
         self.launcher.resize(1200, 800)
@@ -346,12 +291,6 @@ class LauncherOnScreenTests(LauncherCase):
             application.processEvents()
 
     def drawn(self):
-        """Cards with somewhere inside their own section's grid to be painted.
-
-        Each card's parent is the grid of the section it is in, so the area a
-        card has to fall inside is asked of the card rather than of one grid
-        the launcher no longer has.
-        """
         return [card for card in self.launcher.cards
                 if card.isVisible()
                 and not card.geometry().intersected(
@@ -407,11 +346,7 @@ class LauncherOnScreenTests(LauncherCase):
                             for text in self.labels()))
 
 
-
-# --- four to a row ---------------------------------------------------------
-
 def card_screens(count):
-    """`count` throwaway screen classes, so a second row is a real case."""
     made = []
     for index in range(count):
         made.append(type(f"Screen{index}", (FirstScreen,), {
@@ -426,13 +361,6 @@ def card_screens(count):
 
 
 class CardGridTests(LauncherCase):
-    """Four columns, and the same gutter either side of the row.
-
-    A flow layout wrapped at whatever fitted and packed every row from the
-    left, so the leftover width all collected on the right and a row of four
-    looked shoved to one side. Both halves of that are checked here.
-    """
-
     WIDE = 1500
 
     def setUp(self):
@@ -450,12 +378,6 @@ class CardGridTests(LauncherCase):
         return self.launcher.section_for("tools").grid
 
     def shape(self, tools):
-        """Row lengths for this many tools, with the placeholders counted.
-
-        The grid holds the tools and the cards for what is still being worked
-        on, so a test that expects only the tools is a test that breaks the
-        day one of those is added.
-        """
         self.launcher.rebuild(card_screens(tools))
         self.settle()
         return [len(row) for row in self.grid().rows()]
@@ -482,8 +404,6 @@ class CardGridTests(LauncherCase):
         self.assertLessEqual(abs(left - right), 2, (left, right))
 
     def test_a_part_row_starts_at_the_same_left_edge(self):
-        # Centring the last row on itself is the other way to get this wrong:
-        # the second row is a continuation of the grid, not a block of its own.
         self.launcher.rebuild(card_screens(5))
         self.settle()
         rows = self.grid().rows()
@@ -517,8 +437,6 @@ class CardGridTests(LauncherCase):
         self.assertLessEqual(abs(left - right), 2, (left, right))
 
     def test_an_ordinary_window_fills_the_row_rather_than_centring_it(self):
-        # A block centred under a left aligned heading reads as a mistake, so
-        # the cards take the width up to the point where they stop growing.
         for width in (1280, 1440, 1920):
             columns, card_width, _height, left = CardGrid().metrics(width - 74)
             self.assertEqual(columns, CardGrid.COLUMNS, width)
@@ -526,7 +444,6 @@ class CardGridTests(LauncherCase):
             self.assertGreaterEqual(card_width, CardGrid.MIN_CARD_WIDTH)
 
     def test_a_narrow_card_is_given_a_line_for_its_blurb(self):
-        # The blurbs are written to fall in two lines at the design width.
         self.launcher.resize(1440, 900)
         self.launcher.rebuild(card_screens(4))
         self.settle()
@@ -535,15 +452,12 @@ class CardGridTests(LauncherCase):
                          ToolCard.CARD_HEIGHT + CardGrid.EXTRA_LINE)
 
     def test_a_narrow_window_drops_a_column_rather_than_clipping(self):
-        # Four cards below the minimum readable width would be four cards with
-        # their titles elided to nothing.
         columns = CardGrid().metrics(700)[0]
         self.assertLess(columns, CardGrid.COLUMNS)
         self.assertGreaterEqual(
             CardGrid().metrics(700)[1], CardGrid.MIN_CARD_WIDTH)
 
     def test_the_default_window_still_gets_four(self):
-        # 1280 is what the window opens at, and the whole point of the change.
         self.assertEqual(CardGrid().metrics(1280 - 64)[0], CardGrid.COLUMNS)
 
     def test_the_grid_is_as_tall_as_the_rows_in_it(self):
@@ -554,8 +468,6 @@ class CardGridTests(LauncherCase):
         self.assertEqual(grid.height(), 2 * card.height() + CardGrid.GAP)
 
 
-# --- the face of a card ----------------------------------------------------
-
 class BadgedScreen(FirstScreen):
     key = "badged"
     title = "Modern Warfare 3 patch"
@@ -564,28 +476,15 @@ class BadgedScreen(FirstScreen):
     badge = "Beta"
 
 
-#: The longest titles the program carries, with a badge on them, which is the
-#: worst case for room on a card.
 GAME_FIXES = ("Black Ops II patch", "Modern Warfare 3 patch",
               "Black Ops 1 stats fix")
 
-#: Every window the program supports, from the smallest it can be opened at.
 WINDOWS = (1024, 1280, 1440, 1600, 1920, 2560)
 
-#: What the launcher's own margins take out of the window before the grid
-#: gets a say. 32 either side, as the body layout sets.
 MARGINS = 64
 
 
 class CardTitleTests(LauncherCase):
-    """One size of title on every card, and none of them cut short.
-
-    Drawing the game fixes larger than the tools beside them was tried and
-    looked wrong: a grid of cards the same shape with one set of titles
-    swollen reads as a mistake rather than as emphasis. What was kept from it
-    is the wrapping, which every card now has.
-    """
-
     def card(self, screen_class, width=ToolCard.CARD_WIDTH):
         self.launcher.rebuild([screen_class])
         card = self.launcher.cards[0]
@@ -610,10 +509,6 @@ class CardTitleTests(LauncherCase):
         self.assertEqual(self.launcher.cards[0].badge, "Beta")
 
     def test_a_badge_added_to_a_screen_reaches_the_card(self):
-        # The grid is left alone when nothing on it has changed, so anything
-        # that shows on a card has to be part of what "changed" means. This
-        # screen says the same words as the one before it and differs only in
-        # the badge.
         class Later(FirstScreen):
             badge = "Beta"
 
@@ -659,8 +554,6 @@ class CardTitleTests(LauncherCase):
 
 
 class BadgePillTests(LauncherCase):
-    """The pill, which is the one new thing on a card and has to be read."""
-
     def test_the_word_is_legible_on_the_pill_in_both_themes(self):
         for mode in ("light", "dark"):
             fill, ink, _edge = pill_colours(AppTheme(mode))
@@ -676,9 +569,6 @@ class BadgePillTests(LauncherCase):
                 self.assertNotEqual(fill, theme.colour(ground), mode)
 
     def test_the_pill_costs_the_title_nothing(self):
-        # It sits on the action row, which is empty to the right of "Open".
-        # In the top corner it would take its width out of the one thing on a
-        # headline card that was given more room rather than less.
         bare = ToolCard("fix", "A tool", "blurb", "FX", self.theme)
         badged = ToolCard("fix", "A tool", "blurb", "FX", self.theme,
                           badge="Beta")
@@ -686,7 +576,6 @@ class BadgePillTests(LauncherCase):
             self.addCleanup(card.deleteLater)
             card.resize(ToolCard.CARD_WIDTH, ToolCard.CARD_HEIGHT)
         self.assertEqual(badged.title_box(), bare.title_box())
-        # And the card itself is untouched, so the grid is the grid.
         self.assertEqual(badged.size(), bare.size())
 
     def test_a_badge_changes_what_is_drawn(self):
@@ -719,7 +608,6 @@ class BadgePillTests(LauncherCase):
         self.addCleanup(bare.deleteLater)
         bare.resize(ToolCard.CARD_WIDTH, ToolCard.CARD_HEIGHT)
         self.assertEqual(bare.badge, "")
-        # QRect.right() is the last pixel inside, not the edge past it.
         self.assertEqual(bare.title_box().right() + 1,
                          bare.body_rect().right() - ToolCard.PADDING)
 
@@ -733,8 +621,6 @@ class NotedScreen(FirstScreen):
 
 
 class CardCaveatTests(LauncherCase):
-    """The line on a card saying what is known to be wrong with the tool."""
-
     def cards(self, *screen_classes):
         self.launcher.rebuild(list(screen_classes))
         self.launcher.resize(1500, 900)
@@ -766,16 +652,12 @@ class CardCaveatTests(LauncherCase):
                             f"at a {window} window: {card.note_lines()}")
 
     def test_the_caveat_is_in_the_tooltip_and_the_description(self):
-        # On the card it is drawn short. Somebody reading it with anything
-        # other than their eyes gets the whole of it.
         card = self.cards(NotedScreen)[0]
         self.assertIn(NotedScreen.note, card.toolTip())
         self.assertIn(NotedScreen.blurb, card.toolTip())
         self.assertIn(NotedScreen.note, card.accessibleDescription())
 
     def test_the_caveat_buys_the_card_its_own_room(self):
-        # Not taken out of the blurb: the blurb is the screen's own sentence
-        # and half of one is worse than none.
         noted = ToolCard("noted", "A tool", "blurb", "N1", self.theme,
                          note=NotedScreen.note)
         plain = ToolCard("plain", "A tool", "blurb", "P1", self.theme)
@@ -787,7 +669,6 @@ class CardCaveatTests(LauncherCase):
 
     def test_one_caveat_makes_the_whole_row_taller(self):
         cards = self.cards(FirstScreen, NotedScreen)
-        # Every card in a row is the same height, or it is not a row.
         self.assertEqual(cards[0].height(), cards[1].height())
         self.assertGreater(cards[0].height(), ToolCard.CARD_HEIGHT)
 
@@ -805,8 +686,6 @@ class CardCaveatTests(LauncherCase):
         self.assertEqual(self.launcher.cards[0].note, Later.note)
 
     def test_it_is_drawn_in_the_warning_colour_in_both_themes(self):
-        # A caveat drawn in the dim colour is one nobody reads, and this is
-        # the line that decides whether somebody presses Open at all.
         card = ToolCard("noted", "A tool", "blurb", "N1", self.theme,
                         note=NotedScreen.note)
         self.addCleanup(card.deleteLater)
@@ -824,13 +703,6 @@ class CardCaveatTests(LauncherCase):
 
 
 class WrappingTests(unittest.TestCase):
-    """The line breaking the titles are drawn with.
-
-    Qt will word wrap a drawn string on its own and will run out of the bottom
-    of the box doing it, so the lines are decided up front. That decision is
-    checked here rather than by looking at a rendered card.
-    """
-
     def setUp(self):
         from PySide6.QtGui import QFont, QFontMetrics
         self.metrics = QFontMetrics(QFont())
@@ -841,8 +713,6 @@ class WrappingTests(unittest.TestCase):
         self.assertEqual(wrapped_lines(self.metrics, text, room, 2), [text])
 
     def test_a_title_exactly_the_width_it_is_given_keeps_its_last_word(self):
-        # Qt's own elidedText cuts a string whose advance is exactly the width
-        # it was handed, which is a word lost for nothing.
         text = "Black Ops II patch"
         room = self.metrics.horizontalAdvance(text)
         self.assertEqual(wrapped_lines(self.metrics, text, room, 1), [text])
@@ -872,8 +742,6 @@ class WrappingTests(unittest.TestCase):
         self.assertLessEqual(self.metrics.horizontalAdvance(lines[0]), room)
 
 
-# --- the console stats strip -----------------------------------------------
-
 CPURSX_PARTIAL = """
 <html><body>
 CPU: 61&deg;C
@@ -889,8 +757,6 @@ Fan Speed: 77% (manual)
 
 
 class Canned:
-    """A probe that answers from a dictionary. Never opens a socket."""
-
     def __init__(self, bodies):
         self.bodies = bodies
         self.asked = []
@@ -908,15 +774,6 @@ class Canned:
 
 
 class NoRealProbe:
-    """Stands in for ps3diag.transport.HttpProbe and refuses to be one.
-
-    The regression this exists for: a seam was added, nothing checked that it
-    was the only route out, an inert path went live inside the suite and the
-    tests started reaching the LAN. An injectable factory proves nothing on
-    its own; this does, because it is the real name and it records every
-    attempt to use it.
-    """
-
     constructed = []
 
     def __init__(self, *args, **kwargs):
@@ -925,16 +782,6 @@ class NoRealProbe:
 
 
 class StatsCase(unittest.TestCase):
-    """Services, and a parent to hang a strip off.
-
-    The launcher is built by the tests that want one rather than here. A
-    launcher builds a strip of its own, wired to the real client, and a case
-    that then builds a second strip with a stub in it would have two strips
-    racing for the same connection -- with one of them fetching for real. The
-    guard below catches exactly that, which is how this arrangement was
-    arrived at.
-    """
-
     def setUp(self):
         self._saved = registry.screens()
         registry.clear()
@@ -942,15 +789,10 @@ class StatsCase(unittest.TestCase):
         self.connection = ConnectionState("")
         self.services = Services(self.connection, self.theme, {})
         self.host = QWidget()
-        # Shown, because a strip only reads a console for a page somebody has
-        # in front of them.
         self.host.show()
         self.addCleanup(self.host.hide)
         self.addCleanup(self.host.deleteLater)
         self.addCleanup(self._restore)
-        # Added last so it runs first: a worker still out when the widget it
-        # will call back into is torn down is a RuntimeError in a slot, on
-        # somebody else's test.
         self.addCleanup(self.services.wait, 10000)
 
     def _restore(self):
@@ -985,8 +827,6 @@ class StatsCase(unittest.TestCase):
 
 
 class StatsStripTests(StatsCase):
-    """The strip on a real home screen, against the loopback mock console."""
-
     def setUp(self):
         super().setUp()
         self.launcher = self.make_launcher()
@@ -1020,12 +860,9 @@ class StatsStripTests(StatsCase):
         self.assertEqual(values.get("cpu"), "61 \u00b0C")
         self.assertEqual(values.get("rsx"), "54 \u00b0C")
         self.assertEqual(values.get("fan"), "41% manual")
-        # The firmware is one of the three readings on the
-        # right-hand end now, not a figure in this run.
         self.assertIsNone(values.get("firmware"))
         self.assertEqual(values.get("uptime"), "3h 42m")
         self.assertTrue(self.strip.isVisibleTo(self.launcher))
-        # Only the two read-only pages, and only over GET.
         self.assertEqual(sorted({path for _verb, path in console.requests}),
                          ["/", "/cpursx.ps3"])
         self.assertEqual({verb for verb, _path in console.requests}, {"GET"})
@@ -1038,9 +875,6 @@ class StatsStripTests(StatsCase):
         self.connection.set_connection("unreachable", "gone")
         self.settle()
         self.assertEqual(self.strip.fields(), ())
-        # The figures go the moment the console does; the strip itself stays
-        # up for the length of its fade and then goes. Cut the fade short
-        # rather than waiting a sixth of a second of real time out.
         self.strip.finish_animations()
         self.assertFalse(self.strip.isVisibleTo(self.launcher))
 
@@ -1082,16 +916,7 @@ class StatsStripTests(StatsCase):
         self.assertEqual(len(console.requests), after_connect)
 
 
-
 class OffScreenTests(StatsCase):
-    """A home screen nobody has open does not go and read anybody's console.
-
-    This is a network rule as much as a courtesy one. Several tests elsewhere
-    drive a window that was never shown as far as "connected", using invented
-    addresses on the real subnet; without this the strip would have answered
-    that signal with a request to a stranger's machine.
-    """
-
     def test_connecting_behind_a_window_nobody_opened_reads_nothing(self):
         launcher = self.make_launcher(shown=False)
         console = MockWebmanHttp().start()
@@ -1136,8 +961,6 @@ class OffScreenTests(StatsCase):
 
 
 class PartialDataTests(StatsCase):
-    """webMAN 1.47.48q does not report everything, and that is not an error."""
-
     def strip_with(self, bodies):
         probe = Canned(bodies)
         strip = consolestats.ConsoleStats(self.services, self.host,
@@ -1165,16 +988,12 @@ class PartialDataTests(StatsCase):
             (("fan", "Fan", "41%", "text"),))
 
     def test_the_fields_keep_their_order_however_few_there_are(self):
-        # Firmware is not among them. It is one of the three readings on the
-        # right-hand end of the strip, and having it in both places had one
-        # console reporting its firmware twice.
         facts = {"uptime": "3h", "cpu_temp_c": 61.0, "firmware": "4.93"}
         keys = [key for key, _l, _v, _t in consolestats.read_fields(facts)]
         self.assertEqual(keys, ["cpu", "uptime"])
 
 
 class TemperatureColourTests(StatsCase):
-
     def bands(self):
         return {value: consolestats.temperature_token(value)
                 for value in (20.0, 69.9, 70.0, 79.9, 80.0, 80.1, 95.0)}
@@ -1215,19 +1034,10 @@ class TemperatureColourTests(StatsCase):
         self.assertEqual(strip.stat("cpu").value_colour(),
                          self.theme.colour("error"))
         self.assertIn(AppTheme("dark").colour("error").lower(), dark.lower())
-        # Still the same token; only what the token means has moved.
         self.assertEqual(strip.stat("cpu").token, "error")
 
 
 class NothingReachesTheNetworkTests(StatsCase):
-    """The guard. Not the seam -- the proof that the seam is the only way out.
-
-    tests/check-no-network.py gates the release on this staying true, and it
-    can only catch a packet that was actually sent. This catches the probe
-    being constructed at all, which is one step earlier and does not depend on
-    anything being listening at the other end.
-    """
-
     def setUp(self):
         super().setUp()
         self._real = consolestats.HttpProbe
@@ -1243,7 +1053,6 @@ class NothingReachesTheNetworkTests(StatsCase):
         self.launcher.rebuild([FirstScreen, SecondScreen])
         for _ in range(8):
             application.processEvents()
-        # Everything the shell does to a launcher, short of reaching a console.
         self.connection.set_host("192.168.1.42")
         self.connection.set_connection("checking", "asking")
         self.connection.set_connection("unreachable", "no answer")
@@ -1257,8 +1066,6 @@ class NothingReachesTheNetworkTests(StatsCase):
         self.assertEqual(NoRealProbe.constructed, [])
 
     def test_connecting_with_the_page_put_away_constructs_no_probe(self):
-        # The signal that does start a fetch, arriving at a strip nobody can
-        # see. This is the shape the shell tests are in.
         launcher = self.make_launcher(shown=False)
         self.connection.set_host("192.168.1.42")
         self.connection.set_connection("connected", "webMAN answered")
@@ -1267,9 +1074,6 @@ class NothingReachesTheNetworkTests(StatsCase):
         self.assertEqual(launcher.stats.fields(), ())
 
     def test_the_guard_would_notice_a_fetch_it_was_not_meant_to_see(self):
-        # A guard that cannot fail is not a guard. Driving the home screen the
-        # way a user does -- on screen, connected -- goes through the seam
-        # every time, so the empty lists above are saying something.
         seen = []
         real = consolestats.make_probe
         consolestats.make_probe = lambda host, timeout=None: seen.append(
@@ -1286,8 +1090,6 @@ class NothingReachesTheNetworkTests(StatsCase):
         self.assertEqual(NoRealProbe.constructed, [])
 
     def test_a_fetch_goes_through_the_probe_it_was_given_and_no_other(self):
-        # The half that matters most: the strip really does fetch here, and
-        # the real client is still never touched.
         probe = Canned({"/": "", "/cpursx.ps3": CPURSX_HOT})
         strip = consolestats.ConsoleStats(self.services, self.host,
                                           probe_factory=probe)
@@ -1299,8 +1101,6 @@ class NothingReachesTheNetworkTests(StatsCase):
         self.assertEqual(NoRealProbe.constructed, [])
 
     def test_the_default_route_is_the_one_named_seam(self):
-        # So that replacing make_probe in the test above is replacing the
-        # thing the shipped code actually calls.
         seen = []
 
         def factory(host, timeout=None):
@@ -1317,16 +1117,7 @@ class NothingReachesTheNetworkTests(StatsCase):
         self.assertEqual(NoRealProbe.constructed, [])
 
 
-
-
 class TheFiguresChangeGently(StatsCase):
-    """A number being replaced under somebody who is reading it.
-
-    None of this is on the path of a reading. The figure the console reported
-    is what the strip holds from the moment the fade reaches its trough, and
-    every one of these can be cut short without changing what is on the strip.
-    """
-
     def make_stat(self, key="cpu", value="61 \u00b0C", token="ok"):
         stat = consolestats._Stat(key, key.upper(), value, token, self.theme,
                                   self.host)
@@ -1360,8 +1151,6 @@ class TheFiguresChangeGently(StatsCase):
     def test_the_new_number_arrives_at_the_bottom_of_the_fade(self):
         stat = self.make_stat()
         self.assertTrue(stat.set_value("64 \u00b0C", "ok"))
-        # Still the old one on the way down, so neither number is ever
-        # missing and no digits roll.
         self.assertEqual(stat.value.text(), "61 \u00b0C")
         stat.fade_animation.setCurrentTime(consolestats.VALUE_FADE_MS // 2)
         self.assertEqual(stat.value.text(), "64 \u00b0C")
@@ -1408,8 +1197,6 @@ class TheFiguresChangeGently(StatsCase):
 
 
 class TheStripComesAndGoes(StatsCase):
-    """The strip fading and sliding, which never holds a connection up."""
-
     def strip_with(self, bodies):
         strip = consolestats.ConsoleStats(self.services, self.host,
                                           probe_factory=Canned(bodies))
@@ -1456,14 +1243,11 @@ class TheStripComesAndGoes(StatsCase):
         arriving = strip.presence_animation
         self.assertEqual(arriving.duration(), consolestats.STRIP_OUT_MS)
         self.assertEqual(arriving.endValue(), 0.0)
-        # Still up while it is going, because Qt cannot draw a widget that is
-        # not visible. It goes when the fade is over and not before.
         self.assertTrue(strip.isVisibleTo(self.host))
         strip.finish_animations()
         self.assertFalse(strip.isVisibleTo(self.host))
 
     def test_the_figures_go_the_moment_the_console_does(self):
-        # The proof that the fade is cosmetic. Nothing waits on it.
         strip = self.connected_strip()
         strip.finish_animations()
         self.assertTrue(strip.fields())
@@ -1478,7 +1262,6 @@ class TheStripComesAndGoes(StatsCase):
         moved = strip._row.getContentsMargins()
         self.assertEqual(moved[1] - at_rest[1], consolestats.STRIP_SLIDE_PX)
         self.assertEqual(at_rest[3] - moved[3], consolestats.STRIP_SLIDE_PX)
-        # The height does not change, so nothing below the strip moves.
         self.assertEqual(sum(moved), sum(at_rest))
         strip.set_presence(1.0)
         self.assertEqual(strip._row.getContentsMargins(), at_rest)
@@ -1491,15 +1274,12 @@ class TheStripComesAndGoes(StatsCase):
             {"/": "", "/cpursx.ps3": CPURSX_HOT.replace("84", "86")})
         strip.refresh()
         self.settle()
-        # The same widget, or there would be no old number to fade away from.
         self.assertIs(strip.stat("cpu"), was)
         strip.finish_animations()
         self.assertEqual(strip.stat("cpu").value.text(), "86 \u00b0C")
 
 
 class TheDiscordLink(LauncherCase):
-    """A quiet third line in the footer, beside the other two."""
-
     def test_the_link_points_at_the_server(self):
         launcher = self.launcher
         self.assertIn("https://discord.gg/PDrSPNgeNj", launcher._discord.text())

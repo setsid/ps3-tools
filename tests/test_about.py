@@ -1,11 +1,3 @@
-"""The About screen and the update banner, built for real and driven.
-
-Both are built with an injected fetcher, every time, and setUp makes the real
-urllib opener raise. Nothing in this file can make a request: the screen that
-carries the promise about what leaves the machine is not going to be the one
-that quietly breaks it in the test suite.
-"""
-
 import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -30,7 +22,6 @@ from ps3tools.shell.screen import ConnectionState, Services, Theme, \
 from ps3tools.shell.updatebanner import NO_ASSET, UpdateBanner, first_line
 from ps3tools.screens import about
 
-# One QApplication for the module: a second one aborts the process.
 APP = QApplication.instance() or QApplication([])
 
 COLOURS = {token: "#%06x" % (0x010203 + index * 0x111111)
@@ -90,15 +81,6 @@ class AboutCase(unittest.TestCase):
         return widget
 
     def pump(self, milliseconds=30000):
-        """Wait for the worker AND for its result to reach the GUI thread.
-
-        Each Services has its own pool, so "idle" is about this screen's own
-        work, but idle can still be true before a task has been picked up at
-        all. The task a screen holds is
-        cleared by a queued signal, and a second press made before that
-        arrives is quietly ignored, which is how pressing Check now twice
-        counted as one request in a full run and as two on its own.
-        """
         deadline = time.monotonic() + milliseconds / 1000.0
         quiet = 0
         while time.monotonic() < deadline:
@@ -115,15 +97,9 @@ class AboutCase(unittest.TestCase):
         raise AssertionError("work did not settle")
 
     def on_show(self, widget):
-        """Whether the widget has been shown, without needing a real window.
-
-        isVisible() is False for every child of a screen that has not been
-        put on screen, which is every screen in this file.
-        """
         return not widget.isHidden()
 
     def text_of(self, screen):
-        """Every word the screen puts on itself, as one string."""
         from PySide6.QtWidgets import QLabel, QCheckBox, QPushButton
         parts = []
         for kind in (QLabel, QCheckBox, QPushButton):
@@ -131,8 +107,6 @@ class AboutCase(unittest.TestCase):
                 parts.append(widget.text())
         return "\n".join(parts)
 
-
-# --- registration ------------------------------------------------------------
 
 class RegistrationTests(AboutCase):
     def test_registered_under_its_key(self):
@@ -147,8 +121,6 @@ class RegistrationTests(AboutCase):
         self.assertLessEqual(len(about.AboutScreen.tile), 3)
         self.assertTrue(about.AboutScreen.blurb.endswith("."))
 
-
-# --- what it says ------------------------------------------------------------
 
 class ContentTests(AboutCase):
     def test_it_builds(self):
@@ -171,9 +143,6 @@ class ContentTests(AboutCase):
 
     def test_states_what_goes_over_the_network(self):
         text = self.text_of(self.build())
-        # Reads from the console, writes only to the game folder, checks
-        # GitHub. Named explicitly, because the update check is the first
-        # outbound call in a program sold on "it only reads".
         self.assertIn("api.github.com", text)
         self.assertIn("It reads.", text)
         self.assertIn("game's own folder", text)
@@ -208,36 +177,15 @@ class ContentTests(AboutCase):
             self.assertIn(name, text)
 
     def test_the_patcher_credit_names_every_script_that_ships(self):
-        """The entry has to keep pace with tools/patchers.
-
-        It said "patch-bo2.py and patch-mw3.py" for as long as there were two
-        of them, and stayed that way after the Black Ops script arrived. A
-        credit for what is inside the exe is worth nothing if it does not list
-        everything that is inside the exe, so the names are checked against
-        the directory rather than against a list written out here.
-        """
         scripts = sorted(path.name for path in
                          pathlib.Path(ROOT, "tools", "patchers").glob("*.py"))
         self.assertTrue(scripts)
         name = [name for name, _detail in about.CREDITS
                 if "patch-bo1.py" in name][0]
         for script in scripts:
-            # Every script on disk, named. The count is deliberately not
-            # checked against a word in the sentence: the entry said "three"
-            # while four shipped, which is the same staleness this test
-            # exists to catch wearing different clothes.
             self.assertIn(script, name)
 
     def test_the_people_who_found_the_faults_are_credited(self):
-        """Most of these fixes exist because somebody outside this project did
-        the work, and the screen is where that is said.
-
-        bjocampos found that the Black Ops II patch was leaving a third of the
-        game unpatched, OpenResty found what Demonware actually hashes, which
-        is the whole of the Black Ops fix, and the Modern Warfare 2 fix is
-        Jakes625's work built in with his permission. A refactor of this tuple
-        that drops a name is a regression whatever else it improves.
-        """
         names = [name for name, _detail in about.CREDITS]
         text = self.text_of(self.build())
         for name in ("bjocampos", "OpenResty", "Jakes625"):
@@ -245,14 +193,11 @@ class ContentTests(AboutCase):
             self.assertIn(name, text)
 
     def test_the_modern_warfare_2_work_is_linked_as_well_as_named(self):
-        """A name with no link is somebody the reader cannot go and find."""
         links = [url for _words, url in about.REPOSITORIES]
         self.assertIn("https://github.com/jacob-schroeder/IW4-Binaries",
                       links)
 
     def test_it_states_its_own_licence_and_only_credits_the_rest(self):
-        # The MIT claim is about this project's code. The others are credited,
-        # and the screen must not put words in their authors' mouths.
         text = self.text_of(self.build())
         self.assertIn("MIT licensed", text)
         for name in ("webMAN MOD", "naehrwert", "PySide6"):
@@ -266,17 +211,7 @@ class ContentTests(AboutCase):
             self.assertLess(ord(character), 0x2190, repr(character))
 
 
-# --- the setting -------------------------------------------------------------
-
 class TheUpdatesSection(AboutCase):
-    """One line and a button. There used to be a tick box.
-
-    Once the check at start-up was made to run whatever the setting said, the
-    box decided almost nothing, and the paragraph explaining that was longer
-    than the thing it explained. The line that replaced it says when the
-    program looks and how to make it look now.
-    """
-
     def test_it_says_the_check_happens_at_start_up(self):
         from ps3tools.screens.about import UPDATE_HINT
         self.assertIn("when it starts", UPDATE_HINT)
@@ -292,9 +227,6 @@ class TheUpdatesSection(AboutCase):
         self.assertTrue(self.build().check_button.isEnabled())
 
     def test_it_no_longer_claims_nothing_leaves_your_network(self):
-        """It said turning the box off meant nothing left your network, and
-        that stopped being true when the start-up check was made
-        unconditional. It is a claim people rely on."""
         from ps3tools.screens.about import UPDATE_HINT
         self.assertNotIn("never contacts", UPDATE_HINT)
         self.assertNotIn("once a day", UPDATE_HINT)
@@ -347,8 +279,6 @@ class CheckNowTests(AboutCase):
         self.pump()
         self.assertTrue(screen.check_button.isEnabled())
 
-
-# --- the banner --------------------------------------------------------------
 
 class BannerTests(AboutCase):
     def setUp(self):
@@ -465,9 +395,6 @@ class BannerTests(AboutCase):
         self.assertEqual(self.opened, [release.page_url])
 
 
-
-# --- the banner as a notification bar ----------------------------------------
-
 LONG_NOTE = ("A single line of release notes that runs on well past the width "
              "of any window this program will ever be opened in, and then "
              "keeps running on for a good while after that as well.")
@@ -478,8 +405,6 @@ MULTI_NOTE = ("Headline change.\n\n## What changed\n\n"
 
 
 class MutableTheme(StubTheme):
-    """A theme whose accent can be changed, so the repaint can be watched."""
-
     def __init__(self):
         super().__init__()
         self._colours = dict(COLOURS)
@@ -493,8 +418,6 @@ class MutableTheme(StubTheme):
 
 
 class BannerActionTests(AboutCase):
-    """The download button, on both of the paths a release can arrive by."""
-
     def newer(self, notes="Fixes a thing.", assets=None):
         return release_payload(
             "v9.9", notes=notes,
@@ -515,7 +438,6 @@ class BannerActionTests(AboutCase):
         self.assertTrue(widget.download_button.isEnabled())
 
     def test_a_release_out_of_the_daily_cache_is_still_downloadable(self):
-        """The launch check answers from the cache; the button must not care."""
         first = self.banner(fetcher=json_fetcher(self.newer()))
         first.start_check()
         self.pump()
@@ -531,8 +453,6 @@ class BannerActionTests(AboutCase):
         self.assertTrue(second.download_button.isEnabled())
 
     def test_the_banner_paints_its_own_background(self):
-        """A plain QWidget ignores a stylesheet background without this, which
-        is what left the strip colourless and its buttons looking like page."""
         from PySide6.QtCore import Qt as _Qt
         widget = self.banner()
         self.assertTrue(
@@ -591,8 +511,6 @@ class BannerActionTests(AboutCase):
 
 
 class BannerShapeTests(AboutCase):
-    """One line high, whatever the release notes look like."""
-
     def shown(self, notes, compact=True, width=520):
         widget = self.banner(compact=compact)
         widget.resize(width, widget.sizeHint().height())
@@ -660,8 +578,6 @@ class BannerColourTests(AboutCase):
         self.assertIn("#123456", widget.styleSheet())
 
     def test_no_colour_is_written_into_the_widget_by_hand(self):
-        """Every colour on the bar has to come from a token, so both palettes
-        stay legible without this file being reviewed twice."""
         import re
         theme = MutableTheme()
         services = Services(self.connection, theme, self.settings)
@@ -682,8 +598,6 @@ class MainWindowBannerTests(AboutCase):
         window = shell_app.MainWindow(services)
         self.addCleanup(window.deleteLater)
         APP.processEvents()
-        # setUp has already made the real opener raise; nothing above may have
-        # reached it, and no check may be in flight either.
         self.assertIsNone(window.update_banner._task)
         self.assertFalse(window.update_banner.isVisibleTo(window))
         self.assertNotIn(update.SETTING_CACHE, self.settings)
@@ -702,12 +616,6 @@ class MainWindowBannerTests(AboutCase):
 
 
 class _desktop:
-    """Points update.target_folder at a temporary directory for one block.
-
-    The download's default destination is the real Desktop, and a test suite
-    has no business putting files on somebody's Desktop.
-    """
-
     def __init__(self, folder):
         self.folder = folder
 
@@ -721,15 +629,7 @@ class _desktop:
         return False
 
 
-
 class TheVersionHistory(unittest.TestCase):
-    """What changed in each release, without going to a web page.
-
-    The list is kept in the program rather than fetched: the answer for a
-    build is fixed at the moment it is built, and somebody with no internet
-    still needs to know what they are running.
-    """
-
     def test_every_release_has_something_to_say(self):
         from ps3tools import history
         self.assertTrue(history.releases())
@@ -745,9 +645,6 @@ class TheVersionHistory(unittest.TestCase):
         self.assertEqual(dates, sorted(dates, reverse=True))
 
     def test_the_version_being_run_is_one_of_them(self):
-        # A build whose version is not in the list is not an error, but the
-        # released one always should be: it is how somebody checks what they
-        # have against what changed.
         from ps3tools import history
         from ps3tools import VERSION
         self.assertIsNotNone(
@@ -761,9 +658,6 @@ class TheVersionHistory(unittest.TestCase):
         self.assertIsNone(history.for_version("0.0.0-nothing"))
 
     def test_no_release_repeats_the_install_boilerplate(self):
-        # The sha256 line and "restart the console after patching" belong on
-        # the release page and in the README. Once a release, forever, is how
-        # this turns back into the wall of text it replaced.
         from ps3tools import history
         for release in history.releases():
             words = (release.summary,) + tuple(release.changes)
@@ -774,8 +668,6 @@ class TheVersionHistory(unittest.TestCase):
 
 
 class TheAboutTabs(AboutCase):
-    """Four short pages rather than one long scroll."""
-
     def test_there_is_a_tab_for_each_thing_it_has_to_say(self):
         screen = self.build()
         labels = [screen.tabs.tabText(index)
@@ -798,8 +690,6 @@ class TheAboutTabs(AboutCase):
         self.assertIn(VERSION, said)
 
     def test_the_update_check_is_still_where_it_was(self):
-        # Rearranged, not removed: the button and the banner are the same two
-        # widgets they were, on the first tab.
         screen = self.build()
         self.assertIsNotNone(screen.check_button)
         self.assertIsNotNone(screen.banner)
@@ -811,14 +701,7 @@ class TheAboutTabs(AboutCase):
         return " ".join(label.text() for label in widget.findChildren(QLabel))
 
 
-
 class TheLegalNotices(unittest.TestCase):
-    """Fixed wording, in the app and in the README, word for word.
-
-    The same two paragraphs go in the two standalone patcher repositories, so
-    the text is quoted rather than rewritten to suit each place it appears.
-    """
-
     TRADEMARK = ("Not affiliated with or endorsed by Activision, Treyarch or "
                  "Sony. All trademarks are the property of their respective "
                  "owners.")
@@ -853,20 +736,12 @@ class TheLegalNotices(unittest.TestCase):
         return {name for name in images if not name.startswith("http")}
 
     def test_nothing_in_the_readme_points_at_box_art_or_a_screenshot(self):
-        # No logos, box art or in-game screenshots. Everything shown is drawn
-        # by this project: the wordmark, and the status cards at the top,
-        # which docs/make-cards.py draws out of rectangles and letters. The
-        # titles themselves are trademarks and their artwork is not ours to
-        # ship, so an image arriving here that neither this project drew nor
-        # can account for is a failure whatever it turns out to be.
         allowed = {"logo.png"}
         allowed |= {"docs/cards/" + name for name, _letters, _title, _status
                     in self.cards()}
         self.assertEqual(self.readme_images(), allowed)
 
     def test_every_picture_in_the_readme_is_one_this_project_drew(self):
-        # The cards are checked as files rather than as names: an SVG that
-        # embedded a photograph would pass a filename check and fail this.
         for name in sorted(self.readme_images()):
             if not name.endswith(".svg"):
                 continue
@@ -876,7 +751,6 @@ class TheLegalNotices(unittest.TestCase):
             self.assertIn("<text", body, name)
 
     def cards(self):
-        """What docs/make-cards.py says it draws."""
         import importlib.util
         spec = importlib.util.spec_from_file_location(
             "make_cards_legal",
@@ -887,14 +761,6 @@ class TheLegalNotices(unittest.TestCase):
 
 
 class TheCreditsInTheReadme(unittest.TestCase):
-    """The people credited on the screen are credited in the README as well.
-
-    Somebody reading the repository and somebody running the exe should come
-    away with the same list of who did what. The README carries the longer
-    account of each contribution and the screen carries the short one, so this
-    checks that the names are in both places rather than that the words match.
-    """
-
     def readme(self):
         return pathlib.Path(ROOT, "README.md").read_text(encoding="utf-8")
 
@@ -906,12 +772,6 @@ class TheCreditsInTheReadme(unittest.TestCase):
             self.assertIn(name, [entry for entry, _detail in about.CREDITS])
 
     def test_the_readme_says_what_each_of_them_did(self):
-        """A bare name is not a credit, so each one has to carry its story.
-
-        The README entries run to a few sentences each and that is the point
-        of them; a later tidy that cut them back to a list of names would pass
-        the test above and lose what the section is for.
-        """
         body = self.readme()
         section = body.split("## Credits", 1)[1].split("\n---", 1)[0]
         for name in ("bjocampos", "OpenResty"):
@@ -930,7 +790,6 @@ class TheLegalNoticesOnScreen(AboutCase):
         joined = " ".join(said)
         self.assertIn(about.TRADEMARK_NOTICE, joined)
         self.assertIn(about.DISCLAIMER_NOTICE, joined)
-        # Under the credits, not above them.
         self.assertLess(joined.index("webMAN MOD"),
                         joined.index(about.TRADEMARK_NOTICE))
 

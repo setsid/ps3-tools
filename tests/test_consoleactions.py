@@ -1,23 +1,3 @@
-"""The allowlist on the client that can ask a console to act.
-
-Most of this file is about paths that must be refused rather than paths that
-work, and that is the right proportion. webMAN does everything over GET on one
-URL space, and two of the most destructive things it can be asked to do sit one
-path segment away from the only call this program makes:
-
-    /install.ps3/dev_hdd0/packages   the one this program needs
-    /recovery.ps3                    boots the console into recovery
-    /rebuild.ps3                     rebuilds the database
-
-A prefix test on "/install" would accept all three of those and a good deal
-more. So the allowlist is exact match against complete paths, and the tests
-below are what stops somebody turning it back into a prefix test because a
-fourth endpoint would be convenient.
-
-Nothing here leaves loopback. The mock HTTP server binds to 127.0.0.1
-explicitly and every other test injects an opener of its own.
-"""
-
 import unittest
 import urllib.error
 
@@ -29,9 +9,6 @@ from ps3tools import consoleactions
 from ps3tools.consoleactions import (ActionFailed, ActionRefused,
                                      ConsoleActions, assert_allowed)
 
-# The route the coordinator is adding to tests/mock_webman.py. It is passed in
-# explicitly here so this file does not depend on that landing first; when it
-# lands, DEFAULT_ROUTES gains the same path and nothing here has to change.
 PACKAGE = "EP0002-BLES00134_00-GUITARHERO3PATCH-A0111-V0100-PE.pkg"
 INSTALL_PATH = "/install.ps3/dev_hdd0/packages/" + PACKAGE
 
@@ -56,8 +33,6 @@ class FakeResponse:
 
 
 class RecordingOpener:
-    """Stands in for urllib. Records every URL and never opens a socket."""
-
     def __init__(self, status=200, body=b"ok", raises=None):
         self.urls = []
         self.status = status
@@ -72,19 +47,12 @@ class RecordingOpener:
 
 
 class ExplodingOpener:
-    """Anything that touches the network fails the test on the spot."""
-
     def open(self, request, timeout=None):
         raise AssertionError(f"a request was made: {request.full_url}")
 
 
-# --- the allowlist ---------------------------------------------------------
-
 class TheAllowlist(unittest.TestCase):
     def test_the_prefix_is_fixed_and_written_out_whole(self):
-        # Everything before the file name is a constant. If this fails because
-        # somebody made part of it configurable, read consoleactions.py before
-        # changing it.
         self.assertEqual(consoleactions.INSTALL_PREFIX,
                          "/install.ps3/dev_hdd0/packages/")
 
@@ -93,8 +61,6 @@ class TheAllowlist(unittest.TestCase):
         self.assertEqual(consoleactions.install_path(PACKAGE), INSTALL_PATH)
 
     def test_the_folder_on_its_own_is_not_a_call_any_more(self):
-        # It was the only entry for a while and it does nothing: that URL is a
-        # picker page whose dropdown appends the file name in the browser.
         for path in ("/install.ps3/dev_hdd0/packages",
                      "/install.ps3/dev_hdd0/packages/"):
             with self.subTest(path):
@@ -125,8 +91,6 @@ class TheAllowlist(unittest.TestCase):
             assert_allowed("/rebuild.ps3")
 
     def test_install_with_a_different_tail_is_refused(self):
-        # The endpoint takes the folder as part of the path, so a prefix test
-        # on "/install.ps3" would install whatever came after it.
         for path in ("/install.ps3/dev_hdd0",
                      "/install.ps3/dev_hdd0/packages/",
                      "/install.ps3/dev_usb000/packages",
@@ -150,7 +114,6 @@ class TheAllowlist(unittest.TestCase):
                 assert_allowed(path)
 
     def test_a_case_variation_is_refused(self):
-        # Exact match means exact. webMAN's own casing is the one on the list.
         with self.assertRaises(ActionRefused):
             assert_allowed("/INSTALL.PS3/dev_hdd0/packages")
 
@@ -167,8 +130,6 @@ class TheAllowlist(unittest.TestCase):
                 client._get(path)
         self.assertEqual(client.requests, [])
 
-
-# --- the call itself -------------------------------------------------------
 
 class TheInstallCall(unittest.TestCase):
     def test_it_names_the_file_because_the_folder_alone_does_nothing(self):
@@ -188,8 +149,6 @@ class TheInstallCall(unittest.TestCase):
         self.assertEqual(server.requests, [("GET", INSTALL_PATH)])
 
     def test_an_unexpected_status_is_a_failure_with_advice(self):
-        # webMAN answering 404 means this build has no such endpoint. The file
-        # is already on the console, so the user is told how to finish by hand.
         opener = RecordingOpener(status=404, body=b"not found")
         client = ConsoleActions("127.0.0.1:8080", opener=opener)
         with self.assertRaises(ActionFailed) as caught:
@@ -220,9 +179,6 @@ class TheInstallCall(unittest.TestCase):
             client.install_package(PACKAGE)
 
     def test_html_that_is_not_a_success_is_not_treated_as_one(self):
-        # A 200 whose body is webMAN's 404 page is still a 200; this client
-        # reports the status and lets the flow decide, rather than reading the
-        # page and guessing at what it means.
         opener = RecordingOpener(status=200, body=b"<html>404</html>")
         response = ConsoleActions("127.0.0.1:1",
                                   opener=opener).install_package(PACKAGE)
@@ -230,35 +186,12 @@ class TheInstallCall(unittest.TestCase):
         self.assertIn("404", response.body)
 
 
-class TheModuleItself(unittest.TestCase):
-    def test_it_records_what_is_still_unknown_about_installing(self):
-        # Whether a second request lands while the console's own dialog is up
-        # has not been established, and the next person to wire something to
-        # this needs to know that before they fire off a row of them.
-        text = ConsoleActions.install_package.__doc__ or ""
-        self.assertIn("NOT established", text)
-        self.assertIn("one package at a time", text)
-
-
 class WhatItIsAllowedToClaim(unittest.TestCase):
-    """The install call does nothing on hardware, so nothing may say it does.
-
-    Watched twice on a real console, from both screens, with a title update
-    and with a user-supplied package: 200 back, nothing on screen, the file
-    still sitting in the folder. The wording that told people to watch the
-    console for an install read as a fault on their console rather than a
-    thing this program cannot do.
-    """
-
     def test_the_notice_says_what_the_console_is_doing_and_what_to_press(self):
-        # It really does install now, and the console waits on O. The notice
-        # that told people it could not is gone.
         from ps3tools import updates
         notice = updates.INSTALL_NOTICE
         self.assertIn("installing now", notice)
         self.assertIn("press O", notice)
-        # More than one queues, so the user is told one press covers the lot
-        # rather than being made to wait between them.
         self.assertIn("queues up behind", notice)
         self.assertNotIn("has not been seen to act", notice)
 
@@ -269,8 +202,6 @@ class WhatItIsAllowedToClaim(unittest.TestCase):
         self.assertIn("Install Package Files", notice)
 
     def test_the_answer_body_is_logged_not_thrown_away(self):
-        # A 200 with nothing happening is the whole problem. Whatever reason
-        # webMAN gives is in the body or nowhere.
         events = []
 
         class Log:

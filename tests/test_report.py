@@ -1,5 +1,3 @@
-"""The digest, rendered from an artefact set with no console anywhere near it."""
-
 import json
 import os
 import tempfile
@@ -20,8 +18,6 @@ class Digest(FixtureCase):
         self.text = report.build_summary(saved())
 
     def test_it_leads_with_the_findings(self):
-        # Findings come before the raw data, so somebody who reads only the
-        # first screen already knows whether anything is wrong.
         for later in ("\nWHAT WAS COLLECTED\n", "\nCONSOLE\n",
                       "\nGAME INVENTORY\n", "\nENDPOINTS TRIED\n"):
             self.assertLess(self.text.index("\nWHAT THIS LOOKS LIKE\n"),
@@ -43,8 +39,6 @@ class Digest(FixtureCase):
         self.assertIn("Europe (PAL)", self.text)
 
     def test_region_locking_is_explained(self):
-        # Compared against the unwrapped text: these paragraphs are folded to
-        # fit a terminal, so the sentence spans lines.
         flowed = " ".join(self.text.split())
         self.assertIn("PS3 game discs are not region locked", flowed)
         self.assertIn("PS2 and PSOne discs are region locked", flowed)
@@ -68,9 +62,6 @@ class Digest(FixtureCase):
         self.assertIn("normal and not a fault", self.text)
 
     def test_nothing_runs_off_the_side_of_the_page(self):
-        # summary.txt gets read in Notepad, which does not wrap. Checked
-        # against the findings too, whose text comes from the rules rather
-        # than from this module and is the part most likely to be long.
         from ps3diag.analysis import analyse
         artefacts = saved()
         outcome = analyse(artefacts)

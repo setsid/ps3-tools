@@ -1,46 +1,15 @@
-"""What a disc image says it is, read out of the image itself.
-
-A filename is a claim. It is typed by whoever dumped the disc, it survives
-every rename, and on a drive holding forty ISOs it is wrong often enough that
-"the console will not start BLES01428" and "the file called BLES01428 is not
-BLES01428" are routinely the same fault. The identity that settles it is the
-one inside the image: PS3_GAME/PARAM.SFO on a PS3 disc, SYSTEM.CNF on a PS2
-one.
-
-Nothing here opens a socket or a file. The walker is handed a read_range
-callback and asks for the ranges it wants, so whoever supplies that callback
-decides where the bytes come from and what fetching them costs. That is what
-makes a 40 GB image identifiable from a few tens of kilobytes: only the sectors
-about to be parsed are ever asked for, and a caller that cannot supply a range
-just returns short bytes and gets a reason back instead of an exception.
-
-Nothing here raises. A truncated image, a file that is not an image at all, and
-a layout this does not recognise all come back as an identity with title_id
-None and a reason saying what stopped it, because a helper can work with "the
-image ends before its directory" and cannot work with a traceback.
-
-Two filesystems are walked. ISO 9660 is the one that answers in practice: a PS3
-game disc is UDF Bridge, so the ISO 9660 filesystem is present alongside the
-UDF one and is far cheaper to walk. The UDF walker exists for images that carry
-only UDF, and is deliberately minimal.
-"""
-
 import re
 import struct
 from dataclasses import dataclass, field
 
 SECTOR = 2048
 
-# ISO 9660 puts its volume descriptors at 32 KB, one per sector, terminated by
-# a type 255 descriptor. UDF's anchor sits at sector 256 by definition.
 VOLUME_DESCRIPTOR_LBA = 16
 MAX_VOLUME_DESCRIPTORS = 16
 UDF_ANCHOR_LBA = 256
 MAX_VDS_SECTORS = 32
 MAX_UDF_EXTENTS = 16
 
-# Caps, not budgets. The budget belongs to whoever supplies read_range; these
-# only stop a corrupt length field turning into a request for four gigabytes.
 MAX_READ = 1 << 20
 MAX_DIRECTORY_BYTES = 64 * 1024
 MAX_SFO_BYTES = 32 * 1024
@@ -52,8 +21,6 @@ SFO_MAGIC = b"\x00PSF"
 PS3_SFO_PATH = ("PS3_GAME", "PARAM.SFO")
 PS2_CNF_PATH = ("SYSTEM.CNF",)
 
-# Kept out of fields and promoted to their own attribute. Everything else the
-# SFO carries stays in fields so a helper can see it without another read.
 PROMOTED_KEYS = ("TITLE_ID", "TITLE", "APP_VER", "CATEGORY", "PS3_SYSTEM_VER")
 
 METHOD_NONE = "none"
@@ -63,8 +30,6 @@ METHOD_CNF = "system_cnf"
 
 @dataclass
 class IsoIdentity:
-    """What the image claims. Every field bar method may be None."""
-
     method: str = METHOD_NONE
     title_id: str = None
     title: str = None
@@ -92,15 +57,7 @@ class IsoIdentity:
         }
 
 
-# --- the read_range contract ----------------------------------------------
-
 class _Reader:
-    """Wraps the caller's read_range so the walkers can be written naively.
-
-    Short reads and read failures are recorded rather than propagated, which is
-    what lets "the image stops here" be told apart from "this is not an image".
-    """
-
     def __init__(self, read_range):
         self._read_range = read_range
         self.short = False
@@ -134,13 +91,10 @@ def _u32(data, offset):
     return struct.unpack_from("<I", data, offset)[0]
 
 
-# --- ISO 9660 --------------------------------------------------------------
-
 _VERSION_SUFFIX = re.compile(r";\d+$")
 
 
 def _normalise_name(name):
-    """ISO 9660 stores FILE.EXT;1 and pads names; compare on the bare name."""
     name = _VERSION_SUFFIX.sub("", name.strip())
     return name.rstrip(".").upper()
 
@@ -151,9 +105,6 @@ def _directory_records(data):
     while position < limit:
         length = data[position]
         if length == 0:
-            # Records never straddle a sector, so a zero length byte means the
-            # rest of this sector is padding rather than the end of the
-            # directory.
             position = (position // SECTOR + 1) * SECTOR
             continue
         if length < 33 or position + length > limit:
@@ -186,7 +137,7 @@ class _Iso9660:
                 continue
             raw = record[33:33 + name_length]
             if raw in (b"\x00", b"\x01"):
-                continue                      # "." and ".."
+                continue
             if _normalise_name(self._decode(raw)) != wanted:
                 continue
             return (_u32(record, 2), _u32(record, 10),
@@ -194,7 +145,6 @@ class _Iso9660:
         return None
 
     def open(self, parts, cap):
-        """Bytes of one file by path, or None when it is not there."""
         lba, length, _is_dir = self.root
         for index, part in enumerate(parts):
             want_directory = index < len(parts) - 1
@@ -211,7 +161,6 @@ class _Iso9660:
 
 
 def _iso9660_filesystems(read, notes):
-    """Every CD001 filesystem in the image, primary first, then any Joliet."""
     sectors = read(VOLUME_DESCRIPTOR_LBA * SECTOR,
                    SECTOR * MAX_VOLUME_DESCRIPTORS)
     if len(sectors) < SECTOR:
@@ -230,8 +179,6 @@ def _iso9660_filesystems(read, notes):
             break
         if kind not in (1, 2):
             continue
-        # A supplementary descriptor is Joliet when its escape sequence is one
-        # of the three UCS-2 levels. Anything else is left alone.
         joliet = kind == 2 and descriptor[88:91] in (b"%/@", b"%/C", b"%/E")
         if kind == 2 and not joliet:
             continue
@@ -241,16 +188,7 @@ def _iso9660_filesystems(read, notes):
         notes.append("the ISO 9660 descriptors carry no usable filesystem")
 
 
-# --- UDF -------------------------------------------------------------------
-
 def _tag_ok(data, identifier):
-    """Descriptor tag check: the identifier and the one-byte checksum.
-
-    The CRC over the descriptor body is not checked. It would catch corruption
-    this does not, but it is not what tells a UDF descriptor from a stretch of
-    a game's texture data, and the checksum plus the identifier already do
-    that.
-    """
     if len(data) < 16 or _u16(data, 0) != identifier:
         return False
     total = sum(data[:4]) + sum(data[5:16])
@@ -269,7 +207,6 @@ class _Udf:
         return self.read((self.partition_start + lbn) * SECTOR, SECTOR)
 
     def _entry(self, lbn, cap):
-        """(file_type, contents) for one ICB, or (None, b"")."""
         data = self._sector(lbn)
         if _tag_ok(data, 261):
             extended = False
@@ -287,7 +224,6 @@ class _Udf:
             return file_type, b""
         descriptors = data[start:start + descriptor_length]
         if flags & 0x07 == 3:
-            # The file is small enough to live inside its own ICB.
             return file_type, descriptors[:cap]
         stride = 16 if flags & 0x07 == 1 else 8
         out = bytearray()
@@ -295,7 +231,7 @@ class _Udf:
             chunk = descriptors[index * stride:(index + 1) * stride]
             raw_length = _u32(chunk, 0)
             if raw_length >> 30:
-                break                      # not recorded: a hole, so stop
+                break
             length = raw_length & 0x3FFFFFFF
             if length == 0:
                 break
@@ -363,7 +299,7 @@ def _udf_filesystem(read, notes):
             break
         identifier = _u16(descriptor, 0)
         if identifier == 8:
-            break                                  # terminating descriptor
+            break
         if identifier == 5 and _tag_ok(descriptor, 5):
             partition_start = _u32(descriptor, 188)
         elif identifier == 6 and _tag_ok(descriptor, 6):
@@ -378,10 +314,7 @@ def _udf_filesystem(read, notes):
     return _Udf(read, partition_start, _u32(fileset, 404))
 
 
-# --- PARAM.SFO -------------------------------------------------------------
-
 def parse_param_sfo(data):
-    """(fields, reason). Fields is whatever parsed, even on a partial read."""
     if data is None:
         return {}, "PARAM.SFO could not be read"
     if len(data) < 20:
@@ -427,7 +360,6 @@ def parse_param_sfo(data):
 
 
 def _normalise_version(value):
-    """01.24 as the SFO stores it, 1.24 as a person writes it."""
     if not isinstance(value, str):
         return None
     value = value.strip()
@@ -436,10 +368,7 @@ def _normalise_version(value):
     return re.sub(r"^0+(?=\d)", "", value)
 
 
-# --- SYSTEM.CNF ------------------------------------------------------------
-
 def parse_system_cnf(raw):
-    """The handful of KEY = VALUE lines a PS2 disc boots from."""
     if raw is None:
         return {}
     if isinstance(raw, (bytes, bytearray)):
@@ -459,7 +388,6 @@ _BOOT_ID = re.compile(r"^([A-Z]{4})(\d{5})$")
 
 
 def title_id_from_boot(value):
-    """SLES_123.45 out of cdrom0:\\SLES_123.45;1, as SLES12345."""
     if not value:
         return None
     tail = re.split(r"[\\/:]", value.strip())[-1]
@@ -469,15 +397,7 @@ def title_id_from_boot(value):
     return match.group(1) + match.group(2) if match else None
 
 
-# --- the walk itself -------------------------------------------------------
-
 def identify(read_range):
-    """Identity of the image read_range reads, never raising.
-
-    read_range(offset, length) returns up to length bytes at offset. It may
-    return fewer, or nothing at all, and that is treated as the end of what is
-    readable rather than as an error.
-    """
     read = _Reader(read_range)
     try:
         return _identify(read)
@@ -486,7 +406,6 @@ def identify(read_range):
 
 
 def identify_bytes(data):
-    """identify() over a buffer already in memory. Used by the tests."""
     data = bytes(data or b"")
 
     def read_range(offset, length):
@@ -496,12 +415,6 @@ def identify_bytes(data):
 
 
 def _filesystems(read, notes):
-    """Every filesystem in the image, cheapest first and lazily.
-
-    Laziness is the whole point on a bridge disc: the UDF anchor lives half a
-    megabyte in, and asking for it after ISO 9660 has already answered doubles
-    what the console is made to serve for nothing.
-    """
     for filesystem in _iso9660_filesystems(read, notes):
         yield filesystem
     udf = _udf_filesystem(read, notes)
@@ -532,9 +445,6 @@ def _no_identity_reason(read, filesystems, notes):
             return ("the image ends before PS3_GAME/PARAM.SFO or SYSTEM.CNF "
                     "could be reached")
         return "the image holds neither PS3_GAME/PARAM.SFO nor SYSTEM.CNF"
-    # The walkers note why they gave up in the order they were tried, and the
-    # first note is the one about sector 16, which is the useful one: whether
-    # this is an image at all is decided there.
     return notes[0] if notes else "the image is not ISO 9660 or UDF"
 
 

@@ -1,135 +1,47 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 setsid
 # SPDX-License-Identifier: MIT
-#
-# Permission is hereby granted, free of charge, to any person obtaining a copy
-# of this software and associated documentation files (the "Software"), to deal
-# in the Software without restriction. The full text is in LICENSE, in the
-# repository this file ships with.
-"""Patch the Modern Warfare 2 PS3 multiplayer binary so the player's identity
-comes from the server rather than from a hash of the online ID.
-
-Built from work by Jakes625, with permission, and his binaries are what this
-was checked against. The stats fix is all that is here; his releases carry
-about twenty security patches and a script compiler besides, and none of that
-is in scope for this program.
-
-The fault. The game derives its online user ID from the PSN online ID with a
-Tiger192 hash, caches it, and every stats read uses the cached value. On an
-account the server knows by account ID instead, that read asks for an identity
-the server does not hold, and the player is level 1 every time.
-
-The fix. The authoritative ID is already in the reply the client is parsing:
-bdAuthTicket.user_id, at r1+0xB0 in the type 0x13 auth reply parser. One
-instruction in that parser is replaced with a branch into a code cave; the cave
-replays the displaced instruction, reads that user ID, and seeds the cache with
-it before letting the parser carry on.
-
-This is the opposite direction to the Black Ops 1 fix, which derives the
-account ID locally because that game's auth reply carries no user ID at all.
-Modern Warfare 2's does, so it is taken rather than worked out.
-
-Nothing is guessed and nothing is left to an offset alone. The hook is found by
-signature, the way the Black Ops 1 fix finds everything it uses, because seven
-regions of this game shipped and the figures below were measured on one build.
-Three facts are checked before a byte is written, and any one of them failing
-is a refusal that names it:
-
-  the hook        the instruction being displaced reads 80010098
-  the parser      the instruction after it reads 90190024
-  the cache       *(u32 *)0x0072BACC reads 0x020AEFE0
-
-Measured on title update 1.14, whose decrypted multiplayer ELF is sha256
-a2e79a8498dd63bebbf899eb04cc5928574fd229df52c082a8f01184906237a6. Every region
-of that update decrypts to the same image: BLES00683 and BLUS30377 were
-compared byte for byte and are identical.
-
-Operates on a decrypted ELF, not on the encrypted default_mp.self.
-"""
 
 import argparse
 import hashlib
 import struct
 import sys
 
-# --- what is looked for ----------------------------------------------------
-#
-# The hook sits at the end of a run of byte reversals in the auth reply
-# parser: eight lbz/stb pairs that swap two four byte fields. That run appears
-# four times in the image, so it is not a signature on its own. The
-# instruction two words on from the site is what tells the four apart, and the
-# pair matched exactly one place in every build tried, stock and patched
-# alike.
-#
-# Written as bytes rather than as an address because the address is only known
-# for one build. A build that moved this code is still found; a build that
-# changed it is refused.
 ANCHOR = bytes.fromhex(
-    "88090017"      # lbz  r0,0x17(r9)
-    "89490014"      # lbz  r10,0x14(r9)
-    "89090015"      # lbz  r8,0x15(r9)
-    "88e90016"      # lbz  r7,0x16(r9)
-    "980b0017"      # stb  r0,0x17(r11)
-    "994b0014"      # stb  r10,0x14(r11)
-    "990b0015"      # stb  r8,0x15(r11)
-    "98eb0016")     # stb  r7,0x16(r11)
+    "88090017"
+    "89490014"
+    "89090015"
+    "88e90016"
+    "980b0017"
+    "994b0014"
+    "990b0015"
+    "98eb0016")
 
-#: The instruction the hook displaces, which the cave replays first.
-HOOK_STOCK = 0x80010098         # lwz r0,0x98(r1)
+HOOK_STOCK = 0x80010098
 
-#: The instruction after the hook. Never touched, and it is what makes the
-#: anchor above unambiguous.
-CONTINUATION = 0x90190024       # stw r0,0x24(r25)
+CONTINUATION = 0x90190024
 
-#: Where the pointer to the identity cache lives, and what it reads on the
-#: build this was measured on. The cave loads the pointer from here, so a
-#: build where this is something else is a build where the cave would write
-#: into whatever happens to be at that address.
 CACHE_POINTER = 0x0072BACC
 CACHE_POINTER_VALUE = 0x020AEFE0
 
-#: Where the cave goes. Past the end of the executable segment on a stock
-#: image, in the gap before the next segment, and zero on every build seen.
-#: Fixed rather than searched for: the reference build this was taken from
-#: puts it here, and a cave somewhere else would be a different patch that
-#: nobody has run on a console.
 CAVE = 0x006EC100
 
-#: The user ID's place in the auth reply parser's own stack frame.
 USER_ID_AT = 0xB0
 
-#: Where the cave writes: the ID at +8 of the cache, and the valid flag at +4.
 CACHE_ID_AT = 8
 CACHE_VALID_AT = 4
 
 STOCK = "stock"
 PATCHED = "patched"
 
-#: This fix makes a loadable segment longer, which the other three do not.
-#: Read by whatever re-signs the patched file: a rebuild checks the ELF
-#: against the shape the original had, and a segment that grew is a fault
-#: under every fix but this one. Declared here rather than in a table
-#: somewhere else so that it travels with the fix that does it.
 EXTENDS_SEGMENT = True
 
 
 class NotThisBuild(Exception):
-    """Something the fix needs was not found, or was not what it must be.
+    pass
 
-    Always a refusal and never a guess. Every message says what was looked for
-    and what was there instead, because the answer to one of these is usually
-    a build nobody has tried rather than a fault.
-    """
-
-
-# --- the image -------------------------------------------------------------
 
 def load_program_headers(data):
-    """[(index, type, flags, offset, vaddr, filesz, memsz)], or None.
-
-    None means this is not a 64 bit big endian ELF, which is the shape every
-    decrypted PS3 executable has.
-    """
     if data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 2:
         return None
     phoff = struct.unpack_from(">Q", data, 0x20)[0]
@@ -147,26 +59,7 @@ def load_program_headers(data):
 
 
 class Image:
-    """A decrypted ELF, with the address arithmetic in one place.
-
-    Every address in this file is a virtual address, the way a disassembler
-    shows it. The conversion to a file offset happens here and nowhere else,
-    because a patch written at the vaddr rather than at the offset is the one
-    mistake in this exercise that produces a plausible looking file.
-    """
-
     def __init__(self, data, holding=None):
-        """holding is a file offset the executable segment has to contain.
-
-        A file somebody else has already added segments to has more than one
-        executable segment, and the one this fix cares about is whichever
-        holds the code it found. Asked that way round rather than by the ELF
-        entry point, which on this platform is a function descriptor in the
-        data segment and so names no code segment at all. The reference build
-        carries two executable segments of its own, and a rule that refused
-        such a file would leave this program unable to say even that the file
-        is already patched.
-        """
         self.data = data
         self.headers = load_program_headers(data)
         if self.headers is None:
@@ -192,25 +85,10 @@ class Image:
 
     @property
     def base(self):
-        """The virtual address the executable segment's file offset 0 is at."""
         _index, _type, _flags, offset, vaddr, _filesz, _memsz = self.code
         return vaddr - offset
 
     def at(self, vaddr):
-        """The file offset of a virtual address, whether it is loaded or not.
-
-        The cave sits past the end of the loaded part of the segment on a
-        stock image, so this deliberately does not refuse an address outside
-        it. Whether an address is executable is a separate question, asked by
-        covers() where it matters.
-
-        One difference between address and offset for the whole file, taken
-        off the executable segment. That is what this build is: both of its
-        loadable segments sit the same distance from their addresses. A build
-        where they did not would have this reading the identity cache pointer
-        somewhere else, and the value found there would not be the one the
-        check demands, so such a build is refused rather than patched wrongly.
-        """
         offset = vaddr - self.base
         if offset < 0 or offset + 4 > len(self.data):
             raise NotThisBuild(
@@ -219,7 +97,6 @@ class Image:
         return offset
 
     def covers(self, vaddr, length=4):
-        """Whether the executable segment maps this address."""
         _index, _type, _flags, _offset, start, filesz, memsz = self.code
         end = start + min(filesz, memsz)
         return start <= vaddr and vaddr + length <= end
@@ -228,16 +105,7 @@ class Image:
         return struct.unpack_from(">I", self.data, self.at(vaddr))[0]
 
 
-# --- instructions ----------------------------------------------------------
-
 def ha_lo(value):
-    """(high adjusted, low) halves of an address for a lis/lwz pair.
-
-    The low half is a signed 16 bit displacement, so the high half is bumped
-    by one whenever the low half comes out negative. Written out rather than
-    the constants being typed in, so that the pair and the address it builds
-    cannot drift apart.
-    """
     low = value & 0xFFFF
     high = ((value >> 16) + (1 if low & 0x8000 else 0)) & 0xFFFF
     return high, low
@@ -253,7 +121,6 @@ def lwz(target, base, displacement):
 
 
 def branch(source, target):
-    """An unconditional b from one virtual address to another."""
     distance = target - source
     if distance & 3 or not -(1 << 25) <= distance < (1 << 25):
         raise NotThisBuild(
@@ -263,29 +130,18 @@ def branch(source, target):
 
 
 def cave_words(hook, cave, pointer=CACHE_POINTER, displaced=HOOK_STOCK):
-    """The cave, as instructions, for a hook and a cave at these addresses.
-
-    Everything that depends on where the code sits is worked out here: the
-    branch home, and the pair that builds the cache pointer. The conditional
-    branch over the write is relative to the cave itself, so it is the same
-    wherever the cave lands.
-
-    The order at the end is deliberate and is not tidiness. lwsync and then
-    the valid byte written last mean the fast path that reads this cache
-    cannot see a valid flag over a half written identity.
-    """
     high, low = ha_lo(pointer)
     words = [
-        displaced,                              # replay what was displaced
-        0xE9010000 | (USER_ID_AT & 0xFFFF),     # ld    r8,0xB0(r1)
-        0x2C280000,                             # cmpdi r8,0
-        0x4182001C,                             # beq   the branch home
-        lis(11, high),                          # lis   r11,cache pointer
-        lwz(11, 11, low),                       # lwz   r11,pointer(r11)
-        0xF9000008 | (11 << 16) | CACHE_ID_AT,  # std   r8,8(r11)
-        0x7C2004AC,                             # lwsync
-        0x39400001,                             # li    r10,1
-        0x99400004 | (11 << 16) | CACHE_VALID_AT,   # stb r10,4(r11)
+        displaced,
+        0xE9010000 | (USER_ID_AT & 0xFFFF),
+        0x2C280000,
+        0x4182001C,
+        lis(11, high),
+        lwz(11, 11, low),
+        0xF9000008 | (11 << 16) | CACHE_ID_AT,
+        0x7C2004AC,
+        0x39400001,
+        0x99400004 | (11 << 16) | CACHE_VALID_AT,
     ]
     home = cave + len(words) * 4
     words.append(branch(home, hook + 4))
@@ -300,20 +156,7 @@ def cave_bytes(hook, cave, pointer=CACHE_POINTER, displaced=HOOK_STOCK):
 CAVE_BYTES = len(cave_words(0, 0)) * 4
 
 
-# --- finding the site ------------------------------------------------------
-
 def hook_offset(data):
-    """The file offset of the instruction the fix displaces.
-
-    Refuses on anything other than exactly one match. Two matches would mean
-    a build where the anchor no longer tells the four byte reversal runs
-    apart, and picking one of them is the kind of guess that writes a branch
-    into the wrong function.
-
-    A file offset rather than an address, because which segment the address
-    belongs to is settled by where this lands rather than the other way
-    about.
-    """
     hits = []
     seen = []
     start = 0
@@ -330,11 +173,6 @@ def hook_offset(data):
         if after == CONTINUATION:
             hits.append(site)
     if not hits and seen:
-        # The parser is there and the instruction this fix returns to is not,
-        # which is a different thing from not finding the parser at all and
-        # gets a different refusal. It is the second of the three checks, and
-        # a refusal that named neither would leave somebody with a build and
-        # nothing to go on.
         raise NotThisBuild(
             f"the instruction after the hook reads "
             f"{seen[0]:08X} and this fix returns to {CONTINUATION:08X}")
@@ -350,25 +188,16 @@ def hook_offset(data):
 
 
 def read(data):
-    """(image, hook virtual address) for a file this fix understands."""
     offset = hook_offset(data)
     image = Image(data, holding=offset)
     return image, image.base + offset
 
 
 def find_hook(data):
-    """The virtual address of the instruction the fix displaces."""
     return read(data)[1]
 
 
 def find_site(data):
-    """(file offset of the hook, state), the way the other patchers spell it.
-
-    state is "stock" when the instruction is still the one the game shipped,
-    "patched" when it is a branch to a cave holding this fix, and None when it
-    is neither, which means somebody else has been here and this program will
-    not touch it.
-    """
     data = bytes(data)
     image, hook = read(data)
     offset = image.at(hook)
@@ -392,12 +221,6 @@ def find_site(data):
 
 
 def check(data):
-    """Everything that has to be true before a byte is written.
-
-    Returns a dict of what was found. Raises NotThisBuild naming the check
-    that failed, because "this is not the right build" is no use to somebody
-    holding a file and wanting to know which part of it is unexpected.
-    """
     data = bytes(data)
     image, hook = read(data)
     word = image.word(hook)
@@ -420,26 +243,13 @@ def check(data):
             "cache_pointer": CACHE_POINTER, "cache": pointer}
 
 
-# --- the executable segment ------------------------------------------------
-
 def coverage(data, through=None):
-    """(covers, segment index, filesz, what it would have to become).
-
-    The cave is past the end of the loaded part of the segment on a stock
-    image, so a patch written there would sit in a file nobody loads. This
-    says whether the segment already reaches it and what reaching it would
-    take, without changing anything.
-    """
     image = Image(data, holding=hook_offset(data))
     end = CAVE + CAVE_BYTES if through is None else through
     index, _type, _flags, offset, vaddr, filesz, memsz = image.code
     needed = end - vaddr
     if image.covers(CAVE, CAVE_BYTES):
         return True, index, filesz, filesz
-    # As far as the next segment starts in the file, which is what the
-    # reference build does and is the whole of the gap the cave sits in.
-    # Falls back to exactly what the cave needs where there is no next
-    # segment to stop at.
     starts = [item[3] for item in image.headers
               if item[1] == 1 and item[5] and item[3] > offset + filesz]
     wanted = min(starts) - offset if starts else needed
@@ -449,11 +259,6 @@ def coverage(data, through=None):
 
 
 def extend(data, wanted, index):
-    """Grows one program header's file and memory sizes. Returns bytes.
-
-    Both together: a segment whose memsz stops short of its filesz maps less
-    than it holds, and the cave would be in the file and not in memory.
-    """
     image = Image(data, holding=hook_offset(data))
     out = bytearray(data)
     base = image.phoff + index * image.phentsize
@@ -466,16 +271,7 @@ def extend(data, wanted, index):
     return bytes(out)
 
 
-# --- applying --------------------------------------------------------------
-
 def apply(data):
-    """Patch a decrypted image. Returns (bytes, dict of what was done).
-
-    The dict says what happened to the program header as well as where the
-    code went, because extending the executable segment is a change to the
-    shape of the file and a caller that reports a patch should be able to
-    report that too.
-    """
     data = bytes(data)
     _offset, state = find_site(data)
     if state is None:
@@ -508,14 +304,6 @@ def apply(data):
 
 
 def restore(data):
-    """Put the displaced instruction back and wipe the cave. Returns bytes.
-
-    The executable segment is left as it is. Its size cannot be put back from
-    the file alone, because nothing in the file records what it was, and a
-    guess there would be a segment that maps less than it holds. What it maps
-    is zeros either way, and the program that calls this keeps a copy of the
-    original file, which is the honest way back.
-    """
     data = bytes(data)
     offset, state = find_site(data)
     if state != PATCHED:
@@ -527,8 +315,6 @@ def restore(data):
     struct.pack_into(">I", out, offset, HOOK_STOCK)
     return bytes(out)
 
-
-# --- the command line ------------------------------------------------------
 
 def sha1(path):
     digest = hashlib.sha1()

@@ -1,24 +1,3 @@
-"""The install packages card: the user's own files, onto their own console.
-
-Two things are load bearing here and both are tested rather than assumed.
-
-The first is that this card and the game updates card share one implementation
-of everything they have in common -- the packages folder listing, the free
-space check, the upload and the install call. Two code paths that write a
-package to somebody's console is exactly the duplication that ends with one of
-them quietly missing a check the other has.
-
-The second is that this screen never pretends to verify anything. It reads the
-header of a chosen file so that somebody who picked the wrong one finds out
-before it is on their console, and that is all it is. There is a test below
-that reads the screen's own text and fails if the word "verified" has crept
-into it.
-
-Nothing here touches the network. Every seam is injected and there is a guard
-test that replaces the real clients with something that raises and then runs
-the whole flow.
-"""
-
 import ftplib
 import os
 import tempfile
@@ -33,9 +12,6 @@ import sys                                                  # noqa: E402
 
 from support import fixture_path                            # noqa: E402
 
-# The package fixture generator lives beside the other fixtures and builds its
-# data in memory, the way the ISO ones do. support.py puts the ISO generators
-# on the path; this one is this file's business.
 _GENERATORS = fixture_path("packages")
 if _GENERATORS not in sys.path:
     sys.path.insert(0, _GENERATORS)
@@ -57,14 +33,10 @@ from test_updates import (ExplodingWriter, FakeLister,      # noqa: E402
 
 APP = QApplication.instance() or QApplication([])
 
-#: The two title IDs the package fixtures carry. An install here is confirmed
-#: by asking the console about the title afterwards, so a console where
-#: installs land is one that can describe them.
 FIXTURE_TITLES = ("BLES01717", "BLES01807")
 
 
 def title_details(title_id, version="01.00"):
-    """What the console has under /dev_hdd0/game/<title ID> afterwards."""
     return {f"/dev_hdd0/game/{title_id}/PARAM.SFO":
             make_packages.param_sfo((("APP_VER", version),
                                      ("CATEGORY", "GD"),
@@ -73,7 +45,6 @@ def title_details(title_id, version="01.00"):
 
 
 def a_console_that_installs():
-    """Blobs for a console that finishes the installs it is given."""
     blobs = {}
     for title_id in FIXTURE_TITLES:
         blobs.update(title_details(title_id))
@@ -97,16 +68,10 @@ class ExplodingActions:
         raise AssertionError("the console was asked to install something")
 
 
-# --- reading a file the user chose ------------------------------------------
-
 class ReadingAPackage(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.mkdtemp(prefix="ps3-pkg-test-")
         self.addCleanup(lambda: _rmtree(self.folder))
-        # Installing rescans the console's packages folder, so a test can
-        # finish with a task still in flight. The pool belongs to this
-        # Services, so it cannot reach another test, but work left running
-        # here still runs into widgets that are about to be destroyed.
         self.addCleanup(self._drain)
 
     def _drain(self):
@@ -179,11 +144,7 @@ class ReadingAPackage(unittest.TestCase):
         self.assertEqual(item.content_id, "HOMEBREW-THING")
 
 
-# --- the shared machinery ---------------------------------------------------
-
 class BothCardsShareOneImplementation(unittest.TestCase):
-    """Stated as a test so nobody solves a future problem by forking it."""
-
     def test_the_upload_is_one_function(self):
         from ps3tools.screens import gameupdates
         self.assertTrue(hasattr(updates, "upload_to_packages"))
@@ -213,8 +174,6 @@ class BothCardsShareOneImplementation(unittest.TestCase):
                                        filename="../../boot.pkg")
 
 
-# --- the screen -------------------------------------------------------------
-
 class ScreenCase(unittest.TestCase):
     def setUp(self):
         patcher = mock.patch("ps3tools.crashreport.handle",
@@ -223,10 +182,6 @@ class ScreenCase(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.folder = tempfile.mkdtemp(prefix="ps3-pkg-test-")
         self.addCleanup(lambda: _rmtree(self.folder))
-        # Installing rescans the console's packages folder, so a test can
-        # finish with a task still in flight. The pool belongs to this
-        # Services, so it cannot reach another test, but work left running
-        # here still runs into widgets that are about to be destroyed.
         self.addCleanup(self._drain)
 
     def _drain(self):
@@ -271,43 +226,17 @@ class ScreenCase(unittest.TestCase):
         return screen
 
     def settle(self, task=None):
-        """Wait for the worker AND for its result to reach the GUI thread.
-
-        services.wait() only drains the thread pool. The task's finished signal
-        is queued to the GUI thread, so a single processEvents() can return
-        before the handler has run -- and worse, a handler that starts more
-        work leaves a second round undelivered. That raced about one run in
-        three: the panel was still empty when the assertion read it.
-
-        Waiting on the one task handed in was not enough: the handler that
-        runs when it finishes often starts another, and between the first
-        finishing and the second being submitted the pool is genuinely idle.
-        So this waits for every task to be gone rather than one.
-
-        Then the pool is pumped until it has stayed idle across three passes,
-        which covers whatever the handler started -- an install rescans the
-        console's packages folder, and that work must not be left in flight.
-        """
         deadline = time.monotonic() + 10.0
         quiet = 0
         while time.monotonic() < deadline:
             APP.processEvents()
             idle = self.services.wait(50)
-            # Deliver before asking. Services drops a task when its done
-            # signal reaches the GUI thread, so running_tasks() is only
-            # meaningful after the queue has been pumped. Connecting to done
-            # instead would race: a task can finish before the connection is
-            # made, and the signal is never sent again.
             APP.processEvents()
             if self.services.running_tasks() or not idle:
                 quiet = 0
                 continue
             quiet += 1
             if quiet >= 3:
-                # The pool being idle says the worker has stopped; it does not
-                # say the queued signal carrying its result has reached the
-                # GUI thread yet, and a test that reads the panel in that gap
-                # sees it empty.
                 for _ in range(5):
                     APP.processEvents()
                 return
@@ -330,14 +259,6 @@ class TheRegistration(unittest.TestCase):
         self.assertTrue(screen.blurb.endswith("."))
 
     def test_the_two_cards_sit_next_to_each_other_before_about(self):
-        """Card order, read off the screen classes themselves.
-
-        The registry is a global that several test modules clear and refill,
-        and importing a module that is already imported registers nothing a
-        second time, so a registry emptied by somebody else stays empty. This
-        used to read the registry and failed with a KeyError depending on
-        which modules had run before it.
-        """
         from ps3tools.screens import about, gameupdates, installpkg as pkg
         order = {screen.key: screen.order
                  for screen in (about.AboutScreen,
@@ -353,8 +274,6 @@ class TheRegistration(unittest.TestCase):
 
 
 class WhatTheScreenSays(unittest.TestCase):
-    """The wording is the safety feature on this card, so it is asserted."""
-
     def setUp(self):
         with open(installpkg.__file__, encoding="utf-8") as handle:
             self.body = handle.read()
@@ -367,21 +286,15 @@ class WhatTheScreenSays(unittest.TestCase):
         self.assertIn("NO_WAY_TO_CHECK", self.body)
 
     def test_it_is_about_this_screen_rather_than_the_other_one(self):
-        # It used to open by describing what Game updates does, which read on
-        # this screen as a warning that had been put in the wrong place.
         self.assertNotIn("downloads from Sony", updates.NO_WAY_TO_CHECK)
         self.assertNotIn("every update", updates.NO_WAY_TO_CHECK)
 
     def test_nothing_on_this_screen_claims_to_verify_anything(self):
-        # Not "verified", not "checked and safe", nothing that would read
-        # across from the card that really does check what it downloads.
         for word in ("verified", "Verified", "verification", "guaranteed",
                      "safe to install", "known good"):
             self.assertNotIn(word, self.body, f"the screen says {word!r}")
 
     def test_it_does_not_hash_the_users_own_file(self):
-        # A hash with nothing to compare it against is decoration that looks
-        # like a guarantee.
         for word in ("sha1", "sha256", "hashlib", "checksum of"):
             self.assertNotIn(word, self.body)
 
@@ -441,8 +354,6 @@ class ThePreflightListing(ScreenCase):
             listings={"/dev_hdd0/packages": files("someone-elses.pkg")})
         screen.check_console()
         self.settle()
-        # It is a list to act on now, not a warning: anything sitting in that
-        # folder can be installed from here without being sent again.
         names = [screen._console_table.topLevelItem(index).text(0)
                  for index in range(screen._console_table.topLevelItemCount())]
         self.assertEqual(names, ["someone-elses.pkg"])
@@ -463,14 +374,6 @@ class ThePreflightListing(ScreenCase):
 
 
 class TheTickTheUserTookOut(ScreenCase):
-    """Adding another file used to tick everything again.
-
-    The same shape as the sticky overwrite flag and the Transfer games queue
-    re-ticking itself: a decision a person made, thrown away by a pass that
-    recomputed the field. Here it sent packages somebody had deliberately
-    excluded.
-    """
-
     def a_screen_with(self, count):
         screen = self.build()
         screen.add_files([self.write(f"p{index}.pkg")
@@ -501,8 +404,6 @@ class TheTickTheUserTookOut(ScreenCase):
         self.assertEqual(sorted(chosen), ["later.pkg", "p1.pkg"])
 
     def test_a_file_arrives_ticked_the_way_it_always_did(self):
-        # The default has not moved. The user picked these out of a dialog,
-        # and unticking them on arrival would make them do the job twice.
         screen = self.a_screen_with(3)
         self.assertTrue(all(row.checkState(0) == Qt.Checked
                             for row in self.rows(screen)))
@@ -532,15 +433,11 @@ class TheRun(ScreenCase):
             self.assertEqual(body, handle.read())
         self.assertEqual(self.actions.calls, 1)
         self.assertIn("installed", screen._panel_heading.text().lower())
-        # Confirmed on the console, and the package left where it is.
         self.assertIn("installed on the console", screen._panel_body.text())
         self.assertIn("stay in the console's packages folder",
                       screen._panel_body.text())
 
     def test_every_file_is_sent_and_then_installed_one_at_a_time(self):
-        # Everything is uploaded in one go, then installed one at a time with
-        # the user saying when the console has finished each. Firing them in a
-        # row drops some: seven sent back to back installed three.
         screen = self.build()
         screen.add_files([self.write("one.pkg"), self.write("two.pkg")])
         self.settle(screen.start_run(screen.selected_files()))
@@ -557,8 +454,6 @@ class TheRun(ScreenCase):
         self.assertIn("2 packages installed", screen._panel_heading.text())
 
     def test_the_queue_can_be_turned_back_on_by_a_setting(self):
-        # Kept so the batch can come back without a code change once the
-        # console's install timing is understood.
         screen = self.build()
         updates.set_queue_installs(screen.services.settings, True)
         screen.add_files([self.write("one.pkg"), self.write("two.pkg")])
@@ -567,9 +462,6 @@ class TheRun(ScreenCase):
         self.assertTrue(screen._next_button.isHidden())
 
     def test_only_what_was_uploaded_is_ever_installed(self):
-        # The folder may hold packages the user put there themselves. Those
-        # are not ours to run, and the only defence against a later
-        # "simplification" into a folder sweep is a test that says so.
         screen = self.build(
             listings={"/dev_hdd0/packages": files("someone-elses.pkg")})
         screen.add_files([self.write("mine.pkg")])
@@ -607,12 +499,6 @@ class TheRun(ScreenCase):
         self.assertIn("not enough room", screen._panel_body.text())
 
     def test_a_late_folder_listing_does_not_wipe_the_refusal(self):
-        """The listing runs again after every install.
-
-        Its result can land after a run has already failed, and clearing the
-        panel then takes the reason away before anybody has read it. On a busy
-        console that gap is wide enough to hit.
-        """
         screen = self.build(writer=ExplodingWriter(),
                             actions=ExplodingActions(),
                             devices=[{"device": "dev_hdd0",
@@ -627,18 +513,8 @@ class TheRun(ScreenCase):
         self.assertIn("not enough room", screen._panel_body.text())
 
     def test_two_listings_in_flight_do_not_blank_the_run_s_result(self):
-        """The panel-wipe again, one step along.
-
-        A failing listing puts its own warning up over the run's result, and
-        the next listing takes that warning down. Taking it down used to
-        reveal nothing at all, so an install that had said "Installed" ended
-        as an empty panel. Clearing a listing notice puts the run's message
-        back.
-        """
         screen = self.build(writer=ExplodingWriter(),
                             actions=ExplodingActions())
-        # build() starts a scan of the console. Draining it here keeps this
-        # test from leaving work in flight for whichever test runs next.
         self.settle()
         screen._show_panel("info", "Installed", "one package installed")
         screen._on_folder((SimpleNamespace(unknown=True, reason="530 denied"),
@@ -674,15 +550,6 @@ class TheRun(ScreenCase):
 
 
 class NothingReachesARealClient(ScreenCase):
-    """The same guard as the game updates card, for the same reason.
-
-    An injectable seam on its own has been proved not to be enough: a feature
-    was once added that made a previously inert path live inside the tests and
-    the suite started making real requests to this LAN. So every real client
-    this card could reach is replaced with something that raises, and then the
-    whole flow is run.
-    """
-
     def test_the_full_flow_never_touches_a_real_client(self):
         def explode(*args, **kwargs):
             raise AssertionError("a real network client was constructed")
@@ -715,9 +582,7 @@ def _rmtree(path):
     shutil.rmtree(path, ignore_errors=True)
 
 
-
 def pkg_head(title_id):
-    """The first bytes of a package, with a content ID in them."""
     head = bytearray(4096)
     head[0:4] = b"\x7fPKG"
     content = f"EP0002-{title_id}_00-SOMETHINGPKG000".encode()
@@ -726,13 +591,6 @@ def pkg_head(title_id):
 
 
 class WhatIsAlreadyOnTheConsole(ScreenCase):
-    """The recovery list. Read off the console, not remembered.
-
-    An install that failed leaves its package in the folder. Somebody who has
-    just watched 2 GB fail needs to install it again without sending it again,
-    and that has to work after this program or the console has been restarted.
-    """
-
     def build_with(self, names, installed=None, heads=None, blobs=None):
         screen = self.build(
             listings={"/dev_hdd0/packages": files(*names),
@@ -801,11 +659,6 @@ class WhatIsAlreadyOnTheConsole(ScreenCase):
         self.assertGreater(after, asked)
 
     def test_the_console_is_asked_about_the_title_after_a_package_goes(self):
-        # A file somebody chose themselves carries no version Sony published,
-        # so there is nothing to compare. What is asked instead is whether the
-        # console can describe the title afterwards, and the point of this
-        # test is that it is asked at all: the version check on the other card
-        # shipped once in a state where it never ran and its tests all passed.
         screen = self.build_with(
             ["EP0002-BLES01807_00-GTAV.pkg"],
             heads={"EP0002-BLES01807_00-GTAV.pkg": pkg_head("BLES01807")})
@@ -825,8 +678,6 @@ class WhatIsAlreadyOnTheConsole(ScreenCase):
         self.assertIn("/dev_hdd0/game/BLES01807/PARAM.SFO", asked)
 
     def test_a_package_that_went_in_is_named_in_the_colour_for_done(self):
-        # Visual feedback while the queue runs. The list is the only thing on
-        # screen that says which of five packages is through.
         screen = self.build_with(
             ["EP0002-BLES01807_00-GTAV.pkg"],
             heads={"EP0002-BLES01807_00-GTAV.pkg": pkg_head("BLES01807")})
@@ -840,10 +691,6 @@ class WhatIsAlreadyOnTheConsole(ScreenCase):
                       screen._queue.text())
 
     def test_a_title_the_console_cannot_describe_is_not_called_installed(self):
-        # The package has gone from the folder and the console says nothing
-        # about the title. Plenty of packages add to a game that is already
-        # there and leave no folder of their own, so this is not reported as a
-        # failure either. It is reported as what it is: unchecked.
         screen = self.build_with(
             ["EP0002-BLES01807_00-GTAV.pkg"],
             heads={"EP0002-BLES01807_00-GTAV.pkg": pkg_head("BLES01807")},
@@ -858,9 +705,6 @@ class WhatIsAlreadyOnTheConsole(ScreenCase):
         self.assertNotIn(updates.STATE_FAILED, screen._queue.text())
 
     def test_a_package_the_console_deletes_is_reported_as_installed(self):
-        # The console deletes the package from its packages folder when the
-        # install finishes. That is the signal the queue waits for, measured
-        # twice on hardware with a 39 MB update.
         screen = self.build_with(
             ["EP0002-BLES01807_00-GTAV.pkg"],
             heads={"EP0002-BLES01807_00-GTAV.pkg": pkg_head("BLES01807")})
@@ -873,10 +717,6 @@ class WhatIsAlreadyOnTheConsole(ScreenCase):
         self.assertIn(updates.STATE_INSTALLED, screen._queue.text())
 
     def test_a_package_the_console_never_finishes_with_stays_listed(self):
-        # The file is still in the folder when the wait runs out, so nothing
-        # here knows the install finished. It is reported as not confirmed
-        # and it stays in the list saying so, where it can be read after the
-        # run rather than disappearing.
         screen = self.build_with(
             ["EP0002-BLES01807_00-GTAV.pkg"],
             heads={"EP0002-BLES01807_00-GTAV.pkg": pkg_head("BLES01807")})
@@ -886,14 +726,9 @@ class WhatIsAlreadyOnTheConsole(ScreenCase):
         listed = screen._queue.text()
         self.assertIn("EP0002-BLES01807_00-GTAV.pkg", listed)
         self.assertIn(updates.STATE_UNCONFIRMED, listed)
-        # Not "did not install": nothing here knows that. The console was
-        # still holding the package when the wait ran out, and it may be
-        # installing it still.
         self.assertIn("could not be confirmed", screen._panel_heading.text())
 
     def test_the_stage_line_says_the_seconds_spent_and_the_seconds_given(self):
-        # There is no bar and no percentage for the install: the console
-        # reports nothing between being asked and deleting the package.
         screen = self.build()
         screen._start_queue([("a.pkg", "a.pkg")])
         screen._on_progress(("waiting", "a.pkg", 14.0, 108.0, "BLES01807"))

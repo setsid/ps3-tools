@@ -1,19 +1,3 @@
-"""Save data: the survey, the copy, and the screen that drives both.
-
-Two rules this module keeps absolutely.
-
-Nothing here reaches a network except the loopback mock the test starts itself.
-There is a live PS3 on this LAN and the way a suite starts talking to it is
-never on purpose: it is a seam that was inert becoming live because something
-downstream of it grew a default. So both seams in the screen -- the thing that
-opens a connection and the thing that reads a save file -- are replaced in
-these tests with objects that raise if they are so much as touched, and there
-are tests whose entire job is to prove that replacing them is enough.
-
-Nothing here writes to a real Desktop. Every copy is given an explicit
-destination inside a temporary folder.
-"""
-
 import errno
 import ftplib
 import hashlib
@@ -51,9 +35,6 @@ def listing(name):
     return fixture("saves", name)
 
 
-# The console the fakes below pretend to be. One user with five save folders,
-# one user whose savedata folder does not exist, one whose savedata folder is
-# empty.
 LISTINGS = {
     f"{HOME}/": listing("list_home.txt"),
     f"{HOME}/00000001/savedata/": listing("list_savedata_00000001.txt"),
@@ -65,22 +46,13 @@ LISTINGS = {
     f"{HOME}/00000001/savedata/BLES09999-DATA000/":
         listing("list_save_bles09999.txt"),
     f"{HOME}/00000001/savedata/MY OLD SAVES/": listing("list_save_named.txt"),
-    # BLES01428-DATA000 is deliberately absent: a folder the console refuses.
     "/dev_hdd0/GAMES/": listing("list_inventory_games.txt"),
 }
 
 
 class FakeLister:
-    """A lister with no socket in it at all.
-
-    A path it does not know about is a 550, which is what the console says for
-    a directory that is not there and is the only kind of failure the survey is
-    allowed to treat as an answer.
-    """
-
     def __init__(self, listings=None, dies_at=None):
         self.listings = dict(LISTINGS if listings is None else listings)
-        #: path prefix at which the console stops answering altogether
         self.dies_at = dies_at
         self.asked = []
         self.closed = False
@@ -98,13 +70,6 @@ class FakeLister:
 
 
 class Refuses:
-    """Stands in for the real client. Touching it at all is the failure.
-
-    This is the guard. A seam that has quietly become live shows up here as an
-    exception with a sentence in it that could only have come from this class,
-    rather than as a packet on the LAN that nobody notices for a fortnight.
-    """
-
     def __init__(self, *args, **kwargs):
         raise AssertionError(
             "the real console client was constructed inside a test")
@@ -116,13 +81,10 @@ class Refuses:
 
 
 def save_bytes(path):
-    """Deterministic contents for any save path, so hashes can be checked."""
     return f"contents of {path}".encode("utf-8")
 
 
 class Reader:
-    """An injected save reader. Records what it was asked for."""
-
     def __init__(self, fails_at=None, error=None):
         self.asked = []
         self.fails_at = fails_at
@@ -135,10 +97,7 @@ class Reader:
         return save_bytes(path)
 
 
-# --- the survey ------------------------------------------------------------
-
 class SurveyTests(FixtureCase):
-
     def survey(self, **kwargs):
         self.lister = FakeLister(**kwargs)
         return savedata.survey(self.lister)
@@ -164,8 +123,6 @@ class SurveyTests(FixtureCase):
         self.assertIn("Black Ops", save.display_name)
 
     def test_a_name_is_taken_from_the_consoles_own_game_inventory(self):
-        # NPEB02143 is not in the verified table. The console's GAMES folder
-        # spells it out, which is the whole point of reading the inventory.
         report = self.survey()
         save = report.find("00000001/NPEB02143-AUTOSAVE")
         self.assertEqual(save.display_name, "Persona 5")
@@ -176,7 +133,6 @@ class SurveyTests(FixtureCase):
         self.assertEqual(save.title_id, "BLES09999")
         self.assertFalse(save.named)
         self.assertEqual(save.display_name, "BLES09999-DATA000")
-        # The ID still says where the game came from, and that is all it says.
         self.assertEqual(save.region, "Europe")
 
     def test_a_folder_with_no_recognisable_title_id_is_still_listed(self):
@@ -208,13 +164,7 @@ class SurveyTests(FixtureCase):
         self.assertEqual([item.name for item in save.files],
                          ["PARAM.SFO", "SYSTEM.DAT"])
 
-    # -- how much it asks the console for
-
     def test_the_scan_never_opens_a_save_folder(self):
-        # The bug this exists for: a scan of one user with five saves opened
-        # every one of them, which is five more passive data connections than
-        # curl needs to list the same directory, and a real console gave up
-        # part way through. A save folder is opened when somebody picks it.
         report = self.survey()
         self.assertEqual(report.save_count, 5)
         for save in report.saves:
@@ -234,18 +184,12 @@ class SurveyTests(FixtureCase):
         ])
 
     def test_the_saves_are_read_before_the_inventory_that_only_names_them(self):
-        # The inventory is four more listings and buys nothing but nicer
-        # words. Asking for it first spent the connection on the part of this
-        # nobody would miss, and the saves paid for it.
         self.survey()
         first_save = self.lister.asked.index(f"{HOME}/")
         first_name = self.lister.asked.index("/dev_hdd0/GAMES/")
         self.assertLess(first_save, first_name)
 
     def test_a_folder_size_is_not_claimed_before_the_folder_is_opened(self):
-        # The console reports 0 for a directory. Showing that as "0 bytes"
-        # tells the user the save is empty, which is a different statement
-        # from not having looked.
         report = self.survey()
         save = report.find("00000001/BLES01717-DATA000")
         self.assertFalse(save.size_known)
@@ -254,9 +198,6 @@ class SurveyTests(FixtureCase):
         self.assertTrue(save.size_known)
 
     def test_a_folder_that_failed_once_is_asked_again_and_not_written_off(self):
-        # The note from a failed attempt must not outlive the attempt. A copy
-        # run again after the console came back would otherwise skip the very
-        # folder it was run again for.
         report = self.survey()
         save = report.find("00000001/MY OLD SAVES")
         self.assertEqual(savedata.read_files(FakeLister(dies_at=HOME), save),
@@ -294,12 +235,7 @@ class SurveyTests(FixtureCase):
         save = report.find("00000001/MY OLD SAVES")
         self.assertEqual(savedata.read_files(object(), save), "refused")
 
-    # -- the console that was actually in front of somebody
-
     def test_the_four_folders_off_the_real_console_are_all_listed(self):
-        # Every other directory on that console is drwxrwxrwx; the save
-        # folders are drwx------, which the listing parser has to accept and
-        # nothing on this path is allowed to branch on.
         report = self.survey(listings={
             f"{HOME}/": listing("list_home.txt"),
             f"{HOME}/00000001/savedata/":
@@ -311,12 +247,8 @@ class SurveyTests(FixtureCase):
             "BLES01976--260914094245", "BLES01976-OPTIONS"])
         for save in report.users[0].saves:
             self.assertIsNotNone(save.title_id, save.folder)
-        # Two saves of the same game are still two rows, told apart by the
-        # folder the console calls them.
         keys = {save.key for save in report.users[0].saves}
         self.assertEqual(len(keys), 4)
-
-    # -- the required failure paths
 
     def test_no_home_folder_at_all_is_said_plainly_and_never_raised(self):
         report = self.survey(listings={})
@@ -337,8 +269,6 @@ class SurveyTests(FixtureCase):
         self.assertIn("empty", user.note)
 
     def test_a_save_folder_that_cannot_be_listed_is_kept_and_marked(self):
-        # Still listed after the scan: the folder is there and the user must
-        # see it. Whether it can be opened is not asked until it is picked.
         report = self.survey()
         save = report.find("00000001/BLES01428-DATA000")
         self.assertIsNotNone(save)
@@ -348,7 +278,6 @@ class SurveyTests(FixtureCase):
     def test_a_console_that_disappears_mid_scan_keeps_what_it_found(self):
         report = self.survey(dies_at=f"{HOME}/00000003")
         self.assertTrue(report.users)
-        # Everything listed before the user that killed it is still here.
         self.assertEqual(len(report.users[0].saves), 5)
         self.assertIn("stopped answering", report.users[2].note)
         self.assertTrue(any("stopped answering" in note
@@ -371,14 +300,6 @@ class SurveyTests(FixtureCase):
 
 
 class AFailedScanIsNotAnEmptyOne(FixtureCase):
-    """The distinction bug 2 was: "nothing there" against "could not tell".
-
-    ps3diag.patchstate already draws it -- an absent installed_titles means
-    nobody asked, which is not the same as no update installed. A survey that
-    broke off is the same shape of answer and must not be collapsed into the
-    other one.
-    """
-
     def test_a_scan_that_finished_and_found_nothing_is_marked_complete(self):
         report = savedata.survey(FakeLister(listings={
             f"{HOME}/": listing("list_home.txt"),
@@ -392,7 +313,6 @@ class AFailedScanIsNotAnEmptyOne(FixtureCase):
         self.assertEqual(report.save_count, 0)
         self.assertFalse(report.complete)
         self.assertTrue(report.errors)
-        # Whatever is said about it, it is said in the notes as well.
         for reason in report.errors:
             self.assertIn(reason, report.notes)
 
@@ -402,9 +322,6 @@ class AFailedScanIsNotAnEmptyOne(FixtureCase):
         self.assertFalse(report.complete)
 
     def test_a_listing_nobody_could_read_counts_as_not_having_finished(self):
-        # Lines in a shape this tool does not know may have been user folders.
-        # Reporting what parsed as though it were everything is the same
-        # mistake in a quieter form.
         report = savedata.survey(FakeLister(listings={
             f"{HOME}/": "this is not an FTP listing at all\nnor is this\n",
         }))
@@ -412,19 +329,13 @@ class AFailedScanIsNotAnEmptyOne(FixtureCase):
         self.assertFalse(report.complete)
 
     def test_no_home_folder_is_an_answer_and_counts_as_finished(self):
-        # A refusal is the console saying the folder is not there, which is a
-        # statement it is entitled to make.
         report = savedata.survey(FakeLister(listings={}))
         self.assertIn(savedata.NO_HOME, report.notes)
         self.assertTrue(report.complete)
 
 
 class InventoryTests(FixtureCase):
-
     def test_a_bare_title_id_folder_contributes_no_name(self):
-        # "BLES01428" says nothing that the ID does not already say, and using
-        # it as a name would print the same string twice while claiming the
-        # game had been recognised.
         found = savedata.build_inventory(FakeLister())
         self.assertNotIn("BLES01428", found)
         self.assertEqual(found.get("NPEB02143"), "Persona 5")
@@ -443,19 +354,7 @@ class InventoryTests(FixtureCase):
         self.assertEqual(found.get("BCES01584"), "The Last of Us")
 
 
-# --- a console that hangs up ------------------------------------------------
-
 class HangsUpAfter:
-    """A webMANftpd that drops the control connection after N listings.
-
-    This is the shape the real console failed in. curl asks it for one
-    directory and gets it instantly; this tool asked for a dozen in a row, each
-    one its own passive data connection, and somewhere around the sixth the
-    server stopped answering and ftplib raised EOFError. The count is per
-    control connection and is reset by USER, because a fresh connection is
-    what the client's retry gets and the point is whether that is enough.
-    """
-
     def __init__(self, per_connection):
         self.per_connection = per_connection
         self.drops = 0
@@ -473,8 +372,6 @@ class HangsUpAfter:
 
 
 class AConsoleThatKeepsHangingUp(FixtureCase):
-    """Bug 1, through the real transport, against 127.0.0.1 and nothing else."""
-
     def console(self, per_connection):
         fault = HangsUpAfter(per_connection)
         server = MockWebmanFtp(
@@ -497,10 +394,6 @@ class AConsoleThatKeepsHangingUp(FixtureCase):
         return lister, fault
 
     def test_the_survey_finishes_against_a_console_that_keeps_hanging_up(self):
-        # One reconnect per command is what the transport offers. As long as a
-        # fresh connection will serve at least one listing, that is enough for
-        # a whole survey, and this proves the listing path really does go
-        # through it rather than round it.
         for per_connection in (1, 2, 3):
             with self.subTest(listings_per_connection=per_connection):
                 lister, fault = self.console(per_connection)
@@ -512,9 +405,6 @@ class AConsoleThatKeepsHangingUp(FixtureCase):
                                     for save in report.saves))
 
     def test_the_survey_asks_for_three_directories_not_a_dozen(self):
-        # The fix that matters: the number of data connections a scan opens.
-        # Counted against the real client so a future descent into every save
-        # folder shows up here as a number, not as a console that gave up.
         lister, _fault = self.console(99)
         savedata.survey(lister)
         asked = [command.split(" ", 1)[1]
@@ -529,10 +419,6 @@ class AConsoleThatKeepsHangingUp(FixtureCase):
         ])
 
     def test_a_console_that_hangs_up_every_time_is_never_called_empty(self):
-        # Nothing gets through at all. The survey's duty here is to say the
-        # scan did not finish; saying the console has no saves on it would be
-        # a statement it has no grounds for. This is where bug 1 and bug 2
-        # meet: the failure mode of one is the false summary of the other.
         lister, fault = self.console(0)
         report = savedata.survey(lister)
         self.assertGreater(fault.drops, 0)
@@ -541,8 +427,6 @@ class AConsoleThatKeepsHangingUp(FixtureCase):
         for note in report.notes:
             self.assertNotIn("no saves were found", note.lower())
 
-
-# --- the copy --------------------------------------------------------------
 
 class BackupCase(FixtureCase):
     def setUp(self):
@@ -565,7 +449,6 @@ class BackupCase(FixtureCase):
 
 
 class BackupTests(BackupCase):
-
     def test_the_zip_lands_in_the_folder_it_was_given(self):
         result = self.run_backup(self.pick("00000001/BLES01717-DATA000"))
         self.assertTrue(result.ok)
@@ -637,7 +520,6 @@ class BackupTests(BackupCase):
         self.assertEqual(len(dones), 2)
         self.assertEqual({item["index"] for item in starts}, {0, 1})
         self.assertTrue(all(item["total"] == 2 for item in starts))
-        # Five files across the two folders, each one its own event.
         self.assertEqual(len(files), 5)
         first = [item for item in files
                  if item["key"] == "00000001/BLES01717-DATA000"]
@@ -656,8 +538,6 @@ class BackupTests(BackupCase):
         self.run_backup(self.pick("00000001/MY OLD SAVES"), reader=reader)
         self.assertEqual(reader.asked,
                          [f"{HOME}/00000001/savedata/MY OLD SAVES/notes.txt"])
-
-    # -- the required failure paths
 
     def test_an_empty_selection_writes_nothing_and_says_why(self):
         result = savedata.back_up(self.lister, [], destination=self.folder,
@@ -691,8 +571,6 @@ class BackupTests(BackupCase):
                       "00000001/NPEB02143-AUTOSAVE",
                       "00000001/MY OLD SAVES"),
             reader=reader)
-        # Nothing raised, the first folder is whole, the second is partial and
-        # says so, and the third was never attempted.
         self.assertEqual(len(result.saves), 2)
         self.assertEqual(len(result.saves[0].files), 4)
         self.assertEqual(len(result.saves[1].files), 1)
@@ -736,7 +614,6 @@ class BackupTests(BackupCase):
         self.assertFalse(result.ok)
         self.assertTrue(any("run out of disk space" in note
                             for note in result.notes))
-        # What was written before the disk filled is still a readable zip.
         self.assertTrue(os.path.isfile(result.zip_path))
 
     def test_a_destination_that_cannot_be_made_is_reported_not_raised(self):
@@ -775,8 +652,6 @@ class BackupTests(BackupCase):
                          ["notes.txt"])
 
     def test_the_copy_opens_the_folders_the_scan_deliberately_did_not(self):
-        # The other half of the lazy descent. The scan does not look inside a
-        # save folder, so the copy has to, and only for the ones ticked.
         asked_before = list(self.lister.asked)
         result = self.run_backup(self.pick("00000001/MY OLD SAVES"))
         opened = [path for path in self.lister.asked[len(asked_before):]]
@@ -786,9 +661,6 @@ class BackupTests(BackupCase):
         self.assertEqual(len(result.saves[0].files), 1)
 
     def test_a_console_that_dies_opening_a_folder_stops_and_keeps_the_rest(self):
-        # Not the same as a folder being refused. Refused is about one folder;
-        # gone is about every folder after it, so the copy stops rather than
-        # asking a hundred more times.
         lister = FakeLister(dies_at=f"{HOME}/00000001/savedata/MY OLD SAVES")
         chosen = self.pick("00000001/BLES01717-DATA000",
                            "00000001/MY OLD SAVES",
@@ -820,8 +692,6 @@ class BackupTests(BackupCase):
         self.assertTrue(leaf.endswith("escaped.txt"))
 
 
-# --- the screen ------------------------------------------------------------
-
 if QT:
     from ps3tools.screens import saves as saves_screen
     from ps3tools.shell.screen import ConnectionState, Services, Theme, \
@@ -847,16 +717,10 @@ class ScreenCase(FixtureCase):
         self.connection = ConnectionState("127.0.0.1")
         self.services = Services(self.connection, StubTheme(), {})
         self.screen = saves_screen.SavesScreen(self.services)
-        # Both seams closed by default. A test that wants one open replaces it
-        # deliberately; a test that forgets gets an AssertionError naming this
-        # line rather than a packet on the LAN.
         self.screen.lister_factory = Refuses.factory
         self.screen.reader_factory = Refuses.factory
         self.folder = tempfile.mkdtemp(prefix="ps3-saves-screen-")
         self.screen.destination = self.folder
-        # A guard test makes a worker raise on purpose. The shell writes a
-        # crash log for any worker that dies, which here would drop a file in
-        # somebody's home folder for a failure the test arranged itself.
         patch = mock.patch("ps3tools.crashreport.handle")
         patch.start()
         self.addCleanup(patch.stop)
@@ -873,17 +737,6 @@ class ScreenCase(FixtureCase):
         shutil.rmtree(self.folder, ignore_errors=True)
 
     def pump(self, milliseconds=30000):
-        """Wait for the worker AND for its result to reach the GUI thread.
-
-        services.wait() only drains the pool, and it returns straight away if
-        the task has not been picked up yet. A fixed number of pumps after it
-        was close enough to pass most of the time, which is the worst way for
-        a test to behave: this one read the status label while the copy was
-        still reporting progress.
-
-        Pumping until the pool has stayed idle across three passes is
-        deterministic, and the deadline means a real hang still fails.
-        """
         deadline = time.monotonic() + max(1.0, milliseconds / 1000.0)
         quiet = 0
         while time.monotonic() < deadline:
@@ -921,8 +774,6 @@ class Registration(unittest.TestCase):
 
 
 class TheReadOnlyPromise(unittest.TestCase):
-    """The module and the screen must both stay on the reading side."""
-
     def test_neither_module_imports_the_write_client(self):
         import ast
         for name in (savedata.__file__,
@@ -942,10 +793,6 @@ class TheReadOnlyPromise(unittest.TestCase):
                                      f"{name} imports {item}")
 
     def test_the_module_offers_nothing_that_writes_to_a_console(self):
-        # Stated as a test so a future "and put them back" arrives as a
-        # deliberate change to this file rather than as a quiet new function.
-        # The notice constants are allowed to use the word; nothing callable
-        # is.
         for name in dir(savedata):
             if not callable(getattr(savedata, name)):
                 continue
@@ -956,7 +803,6 @@ class TheReadOnlyPromise(unittest.TestCase):
 
 @unittest.skipUnless(QT, "PySide6 not available")
 class TheScreenSaysItCannotRestore(ScreenCase):
-
     def test_the_warning_is_on_the_screen_before_anything_is_scanned(self):
         self.assertIn("cannot put them back",
                       self.screen.warning_heading.text().lower())
@@ -974,17 +820,7 @@ class TheScreenSaysItCannotRestore(ScreenCase):
 
 @unittest.skipUnless(QT, "PySide6 not available")
 class TheGuard(ScreenCase):
-    """The seams, and proof that closing them is enough.
-
-    A recent regression made a previously inert path live inside the tests and
-    the suite started talking to the console on the LAN. These are the tests
-    that would have caught it on the day.
-    """
-
     def test_a_scan_goes_through_the_injected_factory_and_nowhere_else(self):
-        # The default factory is replaced with one that raises on sight. If
-        # the screen had any other way of reaching a console, the scan would
-        # succeed and this would fail.
         self.screen.start_scan()
         self.pump()
         self.assertIsNone(self.screen.survey)
@@ -1018,17 +854,11 @@ class TheGuard(ScreenCase):
         self.assertTrue(self.screen.result.ok)
 
     def test_the_default_factory_is_the_only_thing_that_builds_a_client(self):
-        # Belt to the braces above: the default really does construct the real
-        # client, so replacing it in a test is replacing something live.
         with mock.patch.object(saves_screen, "FtpLister", Refuses):
             with self.assertRaises(AssertionError):
                 saves_screen.make_lister("127.0.0.1")
 
     def test_the_default_reader_uses_the_transports_save_permission(self):
-        # This asserted the opposite while the read client had no save-file
-        # permission. It now has one: download_save_bytes, its own allowlist
-        # and its own size cap, kept apart from the 64 KB PARAM.SFO read
-        # because the two answer different questions.
         lister = FtpLister("127.0.0.1")
         self.assertTrue(hasattr(lister, "download_save_bytes"))
         reader = saves_screen.save_reader_for(lister)
@@ -1046,7 +876,6 @@ class TheGuard(ScreenCase):
 
 @unittest.skipUnless(QT, "PySide6 not available")
 class TheScreenLists(ScreenCase):
-
     def setUp(self):
         super().setUp()
         self.use_fake_console()
@@ -1099,14 +928,6 @@ class TheScreenLists(ScreenCase):
 
 @unittest.skipUnless(QT, "PySide6 not available")
 class TheScreenNeverCallsAFailedScanEmpty(ScreenCase):
-    """Bug 2. The summary is the sentence a user acts on.
-
-    The detail underneath already said "the console stopped answering while
-    this user's saves were being read". The line above it said "No saves were
-    found on this console", and that is the one somebody reads before deciding
-    the console is empty.
-    """
-
     def scan_with(self, **kwargs):
         self.screen.lister_factory = lambda host: FakeLister(**kwargs)
         self.scan()
@@ -1138,9 +959,6 @@ class TheScreenNeverCallsAFailedScanEmpty(ScreenCase):
                       self.screen.status_label.text())
 
     def test_no_saves_were_found_can_never_be_said_after_any_error(self):
-        # The rule, stated once and checked against every shape of broken scan
-        # this module knows how to produce. A failed read is not an empty
-        # result and must never be summarised as one.
         broken = [
             {"dies_at": HOME},
             {"dies_at": f"{HOME}/00000001"},
@@ -1156,8 +974,6 @@ class TheScreenNeverCallsAFailedScanEmpty(ScreenCase):
                 self.assertNotIn("no saves were found", said.lower())
 
     def test_the_reasons_are_still_shown_underneath_the_summary(self):
-        # The summary changing must not cost the detail that was already
-        # right. Both are on screen.
         report = self.scan_with(dies_at=HOME)
         for reason in report.errors:
             self.assertIn(reason, self.screen.notes_label.text())
@@ -1165,13 +981,6 @@ class TheScreenNeverCallsAFailedScanEmpty(ScreenCase):
 
 @unittest.skipUnless(QT, "PySide6 not available")
 class TheScreenDoesNotInventSizes(ScreenCase):
-    """The other half of bug 1 as the user sees it.
-
-    The scan no longer opens save folders, so it does not know how big they
-    are. A column reading "0 bytes" would say the save is empty, which is a
-    different and false statement.
-    """
-
     def setUp(self):
         super().setUp()
         self.use_fake_console()
@@ -1187,9 +996,6 @@ class TheScreenDoesNotInventSizes(ScreenCase):
         self.assertEqual(parent.text(1), saves_screen.SIZE_UNKNOWN)
 
     def test_a_console_that_sizes_its_directories_is_not_believed(self):
-        # Measured on hardware: this console reports 512 for every save
-        # directory, and every row on the screen said 512 bytes. That number
-        # is the directory entry rather than what is inside it.
         sized = {path: value.replace("root            0 Sep",
                                      "root          512 Sep")
                  for path, value in LISTINGS.items()}
@@ -1231,7 +1037,6 @@ class TheScreenDoesNotInventSizes(ScreenCase):
 
 @unittest.skipUnless(QT, "PySide6 not available")
 class TheScreenPicks(ScreenCase):
-
     def setUp(self):
         super().setUp()
         self.use_fake_console()
@@ -1277,7 +1082,6 @@ class TheScreenPicks(ScreenCase):
 
 @unittest.skipUnless(QT, "PySide6 not available")
 class TheScreenCopies(ScreenCase):
-
     def setUp(self):
         super().setUp()
         self.use_fake_console()
@@ -1341,9 +1145,6 @@ class TheScreenCopies(ScreenCase):
         self.assertFalse(self.screen.stop_button.isVisibleTo(self.screen))
         self.select("00000001/BLES01717-DATA000")
         self.screen.start_copy()
-        # Pressing Stop before the worker has finished is the case that
-        # matters; whichever way the race falls, nothing raises and the button
-        # is put away again.
         self.screen.stop_copy()
         self.pump()
         self.assertFalse(self.screen.stop_button.isVisibleTo(self.screen))
@@ -1354,9 +1155,6 @@ class TheScreenCopies(ScreenCase):
         self.assertIsNone(self.screen.result)
 
     def test_the_screen_refuses_to_be_left_while_it_is_copying(self):
-        # can_leave is only False while a copy is in flight, and the reason
-        # given to the shell is about this screen rather than the shell's
-        # default shrug.
         self.assertTrue(self.screen.can_leave())
         self.screen._copy_task = object()
         try:
@@ -1369,13 +1167,6 @@ class TheScreenCopies(ScreenCase):
 
 @unittest.skipUnless(QT, "PySide6 not available")
 class AgainstTheLoopbackMock(ScreenCase):
-    """The real transport, against a server this test starts on 127.0.0.1.
-
-    Everything above uses a lister with no socket in it. This one proves the
-    survey works through ps3diag.transport.FtpLister as well, because the
-    listing path is the half of this feature the transport already permits.
-    """
-
     def setUp(self):
         super().setUp()
         self.server = MockWebmanFtp(listings={
@@ -1407,8 +1198,6 @@ class AgainstTheLoopbackMock(ScreenCase):
                             for save in self.screen.survey.saves))
 
     def test_the_read_client_still_refuses_to_fetch_a_save_file(self):
-        # Until the transport grows a save permission of its own, this is what
-        # a save path gets, and it is why the reader is injected.
         from ps3diag.transport import UnsafeRequest
         lister = FtpLister("127.0.0.1")
         with self.assertRaises(UnsafeRequest):

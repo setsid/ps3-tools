@@ -1,14 +1,3 @@
-"""The assembled application: every screen registered, navigated between.
-
-Everything else tests one layer. This is the one that would catch two screens
-claiming the same key, a card that cannot be built, or a screen whose on_enter
-throws the moment it is shown, none of which any single-layer test can see.
-
-Written defensively on purpose: each screen is skipped rather than failing when
-its module is absent, so this file is useful while the application is still
-being assembled and becomes strict as the pieces land.
-"""
-
 import importlib
 import os
 import sys
@@ -23,9 +12,6 @@ try:
 except ImportError:
     QT = False
 
-#: The screen modules this file needs registered, each with one key it is
-#: known to register. The key is what says whether the module's cards are in
-#: the registry, which cannot be asked of a module without importing it.
 SCREEN_MODULES = (
     ("ps3tools.screens.diagnostics", "diagnostics"),
     ("ps3tools.screens.patcher", "bo2"),
@@ -37,20 +23,6 @@ def application():
 
 
 def load_screens():
-    """Imports whichever screen modules exist. Returns the registry.
-
-    A module already in sys.modules imports without running its register()
-    again. Another file that imported these and then emptied the registry
-    would leave this one looking at a launcher with no cards in it and
-    calling that a missing screen, which it did: this passed on its own and
-    failed after tests/test_shell.py. So a module whose card is missing is
-    loaded again to put it back.
-
-    Asked per module rather than by whether the registry is empty at all. A
-    registry holding somebody else's card is not this file's cards: one test
-    module that imported a single screen was enough to make this return early
-    and report the diagnostics card as missing.
-    """
     from ps3tools.shell import registry
     for name, key in SCREEN_MODULES:
         if registry.screen_for(key) is not None:
@@ -80,8 +52,6 @@ class Registration(unittest.TestCase):
             self.assertTrue(screen.title, screen)
             self.assertTrue(screen.blurb, screen)
             self.assertTrue(screen.tile, screen)
-            # The tile goes on a card at a small size. Letters only: an emoji
-            # renders differently on every machine and is banned besides.
             self.assertTrue(screen.tile.isalnum(), screen.tile)
             self.assertLessEqual(len(screen.tile), 3, screen.tile)
 
@@ -90,13 +60,6 @@ class Registration(unittest.TestCase):
         self.assertEqual(len(keys), len(set(keys)), keys)
 
     def test_the_cards_are_in_a_deliberate_order(self):
-        """Within each section, because order is now a place in a section.
-
-        The home screen is two sections and each one starts its numbering
-        again, so the order across the whole registry rises and falls at the
-        section boundary. What has to hold is that a section's own cards are
-        in the order it declares.
-        """
         from ps3tools.shell import registry
         seen = 0
         for group, items in registry.grouped(self.registry.screens()):
@@ -115,8 +78,6 @@ class Registration(unittest.TestCase):
 
 @unittest.skipUnless(QT, "PySide6 not available")
 class Assembled(unittest.TestCase):
-    """Builds the real window if the shell is there."""
-
     def setUp(self):
         self.app = application()
         self.registry = load_screens()
@@ -128,9 +89,6 @@ class Assembled(unittest.TestCase):
             self.skipTest("the shell exposes no build()")
 
     def build(self):
-        # Built through the shell's own entry point rather than by assembling
-        # the pieces here, so this exercises what actually runs. Settings are
-        # passed in so a test run never reads or writes the user's own file.
         window = self.shell.build(self.app, settings={})
         self.addCleanup(window.deleteLater)
         return window
@@ -146,7 +104,6 @@ class Assembled(unittest.TestCase):
             self.skipTest("the shell exposes no services")
         services.connection.set_host("127.0.0.1")
         self.assertEqual(services.connection.host, "127.0.0.1")
-        # Every screen sees the same object rather than a copy of the address.
         for screen in self.registry.screens():
             instance = screen(services)
             self.addCleanup(instance.deleteLater)
@@ -154,7 +111,6 @@ class Assembled(unittest.TestCase):
             self.assertEqual(instance.connection.host, "127.0.0.1")
 
     def test_a_failed_scan_never_makes_the_connection_look_broken(self):
-        """The bug this application was partly written to fix."""
         window = self.build()
         services = getattr(window, "services", None)
         if services is None:
@@ -170,18 +126,6 @@ class Assembled(unittest.TestCase):
 
 @unittest.skipUnless(QT, "PySide6 not available")
 class ButtonColours(unittest.TestCase):
-    """What a button does decides its colour, on every screen the same way.
-
-    Every button was the same grey, including the ones that write to somebody's
-    console: "Apply the fix" looked exactly like "Back". This walks the real
-    screens rather than testing the helper, because the thing that goes wrong
-    is a new screen forgetting to say what its button is for.
-    """
-
-    #: The one action each screen exists to perform, as a screen that has
-    #: just opened. Game updates is the odd one: on arrival there is nothing
-    #: to download, so the action is the scan, and it hands the colour over to
-    #: the download button once there is a list. Either way, exactly one.
     PRIMARY_BUTTONS = {
         "ps3tools.screens.diagnostics": "run_button",
         "ps3tools.screens.gameupdates": "_rescan",
@@ -191,7 +135,6 @@ class ButtonColours(unittest.TestCase):
         "ps3tools.screens.installpkg": "_go",
     }
 
-    #: Writes over what is already there. Red so it is not hit in passing.
     DANGER_BUTTONS = {
         "ps3tools.screens.patcher": "_restore",
     }
@@ -221,10 +164,6 @@ class ButtonColours(unittest.TestCase):
     def test_what_writes_over_something_is_red(self):
         for module_name, attribute in self.DANGER_BUTTONS.items():
             with self.subTest(module_name):
-                # The screen is held for the length of the check. Reading the
-                # button straight off a throwaway leaves nothing referring to
-                # the screen, and a screen collected between the two lines
-                # takes its buttons with it on the C++ side.
                 screen = self._screen(module_name)
                 button = getattr(screen, attribute)
                 self.assertTrue(button.property("danger"), button.text())
@@ -253,17 +192,6 @@ class ButtonColours(unittest.TestCase):
 
 
 class WorkIsIsolatedBetweenServices(unittest.TestCase):
-    """Each Services waits for its own work and nobody else's.
-
-    The suite used to fail in a different test on every whole-run, because
-    every Services shared QThreadPool.globalInstance(). One test's abandoned
-    worker could hold up another's wait, or a wait could report the pool idle
-    while its own task had not been picked up yet, and the result was a panel
-    read before it was filled or an install counted before it ran. Twice this
-    session that pattern turned out to be hiding a real defect, so a suite
-    that cries wolf is expensive.
-    """
-
     def setUp(self):
         from PySide6.QtWidgets import QApplication
         from ps3tools.shell.screen import ConnectionState, Services
@@ -276,7 +204,6 @@ class WorkIsIsolatedBetweenServices(unittest.TestCase):
         self.assertIsNot(first._pool, second._pool)
 
     def test_a_wait_is_not_held_up_by_another_services_work(self):
-        """The direct cause of the wandering failures."""
         import threading
         import time
 

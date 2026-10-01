@@ -1,16 +1,3 @@
-"""Parsers for everything the console sends back.
-
-The shape of these is driven by one fact: the endpoint list is unverified and
-webMAN's markup has changed repeatedly between 1.47 and 10.x. So nothing here
-parses HTML as HTML. Every parser flattens the response to text first and then
-looks for its own labels in it. A layout change moves a value from a table cell
-to a div and these carry on working; an HTML parser tied to the table would not.
-
-Every parser returns a dict and never raises. A field that could not be found
-comes back absent rather than guessed, because a helper reading summary.txt can
-work with a blank and cannot work with a wrong answer that looks right.
-"""
-
 import html as html_module
 import re
 
@@ -25,12 +12,6 @@ _BREAK = re.compile(r"(?i)<\s*(br|/tr|/p|/div|/h[1-6]|/li)\s*/?>")
 
 
 def html_to_text(body):
-    """Markup to plain text, keeping the line structure that carries meaning.
-
-    Row and line breaks become newlines first, because "CPU: 61 RSX: 54" on one
-    line and on two lines are different values and collapsing everything to a
-    single line makes the second case unparseable.
-    """
     if body is None:
         return ""
     if isinstance(body, bytes):
@@ -64,13 +45,6 @@ def parse_size(number, unit):
         return None
 
 
-# --- FTP LIST --------------------------------------------------------------
-
-# Everything up to the name is fixed width-ish and the name is whatever is left,
-# which is the only way to get "Gran Turismo 5 & Prologue, Collector's Edition
-# [BCES00569].iso" out intact. The name is never split on whitespace and never
-# stripped, so ampersands, commas, apostrophes, double spaces and a space before
-# the extension all survive.
 LIST_LINE = re.compile(
     r"^(?P<type>[-dlbcps])(?P<perms>[rwxstST-]{9})\S*\s+"
     r"(?:(?P<links>\d+)\s+)?"
@@ -85,30 +59,15 @@ KINDS = {"-": "file", "d": "directory", "l": "link", "b": "block",
          "c": "char", "p": "pipe", "s": "socket"}
 
 
-#: The two entries every FTP listing has and nobody ever means. They are left
-#: in parse_ftp_list's output because that function reports what the console
-#: said; anything counting or showing a folder's contents drops them first.
 DOT_ENTRIES = (".", "..")
 
 
 def real_entries(entries):
-    """A listing without "." and "..".
-
-    A transfer screen that counted them told somebody they had 30 things on
-    their console when they had rather fewer, which is the kind of wrong that
-    looks like the tool cannot read the console properly.
-    """
     return [entry for entry in entries
             if entry.get("name") not in DOT_ENTRIES]
 
 
 def parse_ftp_list(text):
-    """Unix LIST output to entries.
-
-    Returns (entries, unparsed). Lines that do not match are handed back rather
-    than dropped: a listing this does not understand is a thing the helper needs
-    to see, and silently returning an empty directory would hide it.
-    """
     if isinstance(text, bytes):
         text = text.decode("utf-8", errors="replace")
     entries = []
@@ -141,8 +100,6 @@ def parse_ftp_list(text):
     return entries, unparsed
 
 
-# --- identity, firmware, CFW ----------------------------------------------
-
 WEBMAN_VERSION = re.compile(r"(?i)webMAN(?:\s*MOD)?\s*v?\.?\s*"
                             r"(\d+\.\d+(?:\.\d+)?[a-z]?)")
 FIRMWARE = re.compile(r"(?i)\b(\d\.\d{2})\s*(CEX|DEX|DECR)\b")
@@ -159,11 +116,6 @@ HEN_VER = re.compile(r"(?i)\bHEN\s*v?\.?\s*([\d.]+)")
 
 
 def parse_identity(text):
-    """Firmware, CFW flavour and anything else the root page says about itself.
-
-    Fed the flattened root page, and also the cpursx page, because which of the
-    two carries the firmware string moves between versions.
-    """
     out = {}
     match = WEBMAN_VERSION.search(text)
     if match:
@@ -180,8 +132,6 @@ def parse_identity(text):
              if re.search(rf"(?i)\b{name}\b", text)]
     if found:
         out["cfw_markers"] = found
-        # Cobra and HEN describe the payload rather than the build, so the
-        # named build is whichever marker is not one of those.
         builds = [name for name in found
                   if name.lower() not in ("cobra", "mamba", "hen", "hfw")]
         if builds:
@@ -206,20 +156,6 @@ def parse_identity(text):
     return out
 
 
-# --- what the console says it is running -----------------------------------
-
-# webMAN prints one line naming the firmware and then appends whatever is
-# running on top of it: "4.93 CEX", "4.93 CEX Cobra 8.5", "4.93 CEX PS3HEN
-# 3.5.0". That line is the console's own answer to the question this tool is
-# most often asked, so it is read whole and kept verbatim as the evidence for
-# whatever is concluded from it.
-#
-# The anchor is the version sitting next to the CEX/DEX/DECR/HFW token,
-# because every layout seen prints those two together and in that order. A
-# couple of words are tolerated between them for the builds that print their
-# own name there, and an intervening word has to begin with a letter so that
-# the "1.47.48" of a webMAN version on the same line can never be paired with
-# a region token further along it.
 FW_LINE = re.compile(r"(?i)\b(\d\.\d{2}(?:\.\d+)?)(?![\w.])"
                      r"(?:\s+[A-Za-z][\w.-]*){0,2}?\s*"
                      r"\b(?:CEX|DEX|DECR|HFW)\b")
@@ -229,27 +165,17 @@ HEN_ON_LINE = re.compile(r"(?i)\b(?:PS3)?HEN\b\s*v?\.?\s*(\d+(?:\.\d+)*)?")
 COBRA_ON_LINE = re.compile(r"(?i)\bcobra\b\s*v?\.?\s*(\d+(?:\.\d+)*)?")
 MAMBA_ON_LINE = re.compile(r"(?i)\bmamba\b")
 CFW_WORD = re.compile(r"(?i)\bCFW\b")
-# Cobra, Mamba, HEN and HFW name the payload or the repack rather than the
-# build, so the names that identify a replaced firmware are all the others.
 BUILD_NAMES = tuple(name for name in CFW_NAMES
                     if name.lower() not in ("cobra", "mamba", "hen", "hfw"))
 BUILD_NAME = re.compile(r"(?i)\b(" + "|".join(BUILD_NAMES) + r")\b")
 
 
 def _names_a_payload(line):
-    """Whether a line names something running on top of the firmware."""
     return bool(BUILD_NAME.search(line) or HEN_ON_LINE.search(line)
                 or COBRA_ON_LINE.search(line) or MAMBA_ON_LINE.search(line))
 
 
 def _kind_from_line(line):
-    """Which kind one line names: "cfw", "hen", or "" for neither.
-
-    A named build beats HEN because a replaced firmware is the stronger fact
-    and PS3HEN only ever runs on an official or hybrid one. HEN beats Cobra
-    because HEN carries a Cobra of its own, so a HEN console prints both and
-    the Cobra version there describes HEN rather than a custom firmware.
-    """
     if BUILD_NAME.search(line):
         return "cfw"
     if HEN_ON_LINE.search(line):
@@ -261,14 +187,6 @@ def _kind_from_line(line):
 
 
 def _kind_from_page(text):
-    """The same question put to the whole page, for a line that named nothing.
-
-    Only a marker carrying a version number counts here, along with the build
-    names, because a menu entry reading "Install HEN" is a label on a button
-    and not a report of what the console is running. This runs at all because
-    a console with its Cobra payload switched off prints a bare firmware line
-    while the rest of the page still says which build it is.
-    """
     if BUILD_NAME.search(text):
         return "cfw"
     if HEN_VER.search(text):
@@ -279,15 +197,6 @@ def _kind_from_page(text):
 
 
 def _firmware_line(text):
-    """The line the firmware is printed on, preferring the one that says most.
-
-    Several pages are flattened together before this runs and more than one of
-    them can carry a firmware string, so a line that also names Cobra, HEN or
-    a build is taken over a bare one. The loose "Firmware: 4.90" form is only
-    looked at when no line carries a region token at all: that layout is one
-    this tool has not seen on a console, and its silence about a payload
-    proves nothing about what is running.
-    """
     first_line, first_match = None, None
     lines = (text or "").splitlines()
     for line in lines:
@@ -308,26 +217,6 @@ def _firmware_line(text):
 
 
 def parse_firmware_line(text):
-    """What the console says it is running, from its own firmware line.
-
-    firmware_kind is "" whenever the page did not say, and a reader must be
-    able to tell that from a confident "ofw": the difference is a console this
-    tool could not read against one it read as stock. So no kind is ever
-    inferred from missing evidence. The single positive case is webMAN's stock
-    string, a version and a region with no payload named on the line and none
-    named anywhere else on the page, which is a console reporting official
-    firmware outright.
-
-    firmware_line is the line exactly as the console printed it, prefix and
-    all. It is the evidence behind every other field here, and trimming it to
-    the part that was understood would throw away the part that explains a
-    field this tool got wrong.
-
-    All six fields always come back, empty where the page said nothing, which
-    is the one place in this module where a blank is reported rather than left
-    out: an empty firmware_kind is itself the answer and a field that vanished
-    could not carry it. parse_cpursx drops the blanks the merge would spoil.
-    """
     facts = {"firmware_line": "", "firmware_version": "",
              "firmware_region": "", "firmware_kind": "",
              "cobra_version": "", "hen_version": ""}
@@ -346,61 +235,20 @@ def parse_firmware_line(text):
     if cobra and cobra.group(1):
         facts["cobra_version"] = cobra.group(1)
     kind = _kind_from_line(line) or _kind_from_page(text)
-    # HFW is official firmware that has been repacked, which is a third thing
-    # alongside stock and custom, so on its own it has no honest answer among
-    # the four. It stays unknown and firmware_line keeps the word for whoever
-    # reads the evidence.
     if not kind and facts["firmware_region"] and not HFW_ON_LINE.search(line):
         kind = "ofw"
     facts["firmware_kind"] = kind
     return facts
 
 
-# --- the game the console has loaded ---------------------------------------
-
-# Why this is read at all: the console keeps hold of a game's modules once it
-# has loaded them, so writing to those files while the game is up changes
-# nothing whatsoever. Quitting to the XMB does not release them either; the
-# console itself has to be restarted. Somebody spent an evening patching a
-# game that was running and got no result from any of it, so the running
-# title is read and the patcher stops rather than prints a warning nobody
-# reads.
-#
-# The label is matched loosely because webMAN's wording for it has moved
-# between versions, and the identifier is matched strictly because the cost
-# of the two mistakes is not the same. Missing a running game leaves things
-# as they were before this existed. Naming the wrong game refuses to patch a
-# console that is sitting ready, which looks like the tool being broken.
 RUNNING_LABEL = re.compile(
     r"(?i)\b(?:game(?:\s*id)?|now\s+playing|playing|running|process|pid)"
     r"\b\s*[:=]")
 
-#: Four letters and five digits, with the dash some pages print inside it.
-#: This is the shape alone. find_title_id decides whether a shape is really a
-#: title ID, which is what keeps a serial number or a model code printed
-#: after one of these labels from being reported as a game.
 TITLE_SHAPE = re.compile(r"(?i)\b[A-Z]{4}[-_]?\d{5}\b")
 
 
 def title_is_loaded(text, title_id):
-    """Whether this release's title ID appears on webMAN's cpursx page.
-
-    Read off a real console rather than guessed at. With Black Ops 1 open,
-    cpursx.ps3 prints BLES01031 three times, as a link to Sony's ver.xml, as
-    a folder name and in an ICON0.PNG path, alongside a pid= value. Nothing
-    on the page says "running" and nothing names the self that is loaded, so
-    there is no label to key on and the title ID is the whole of the signal.
-
-    The pid moves with what the game has loaded, 01050200 at the main menu
-    where the campaign binary is up and 01060200 in multiplayer, and the
-    title ID is the same for both. So the pid is ignored: the question is
-    whether the console has this game open at all, and either answer to that
-    means the same thing for patching it.
-
-    Asked per release rather than answered in general, because an unlabelled
-    identifier cannot say which of several it belongs to, while "is this one
-    here" is a question the page can answer.
-    """
     wanted = (title_id or "").upper().replace("-", "").strip()
     if not TITLE_SHAPE.fullmatch(wanted):
         return False
@@ -409,18 +257,6 @@ def title_is_loaded(text, title_id):
 
 
 def parse_running_title(text):
-    """The title ID of the game the console is running, uppercase, or "".
-
-    A console sitting on the XMB and a page that never mentions a game both
-    come back empty, and nothing here tells those two apart. That is the
-    trade this parser is built around: an empty answer leaves the caller
-    where it would have been anyway, and a confident wrong answer stops
-    somebody patching a console that has nothing loaded.
-
-    Only text after one of the labels is looked at, so the disc in the tray,
-    a link that would start a game and a folder listing are all ignored. They
-    say what is installed rather than what is loaded.
-    """
     found = set()
     for line in (text or "").splitlines():
         label = RUNNING_LABEL.search(line)
@@ -430,13 +266,8 @@ def parse_running_title(text):
             title_id = find_title_id(shape)
             if title_id:
                 found.add(title_id)
-    # Two different games named on the same page is a list of what is
-    # installed rather than a report of what is running, and there is no way
-    # to tell from here which of them the console has loaded.
     return found.pop() if len(found) == 1 else ""
 
-
-# --- temperatures, clocks, fan --------------------------------------------
 
 TEMP_C = r"([\d.]+)\s*(?:°|&deg;)?\s*C\b"
 CPU_TEMP = re.compile(r"(?i)\bCPU\b[^0-9\n]{0,16}" + TEMP_C)
@@ -461,16 +292,6 @@ def _mhz(number, unit):
 
 
 def parse_cpursx(text):
-    """Temperatures, clock speeds, fan state and the firmware line.
-
-    Celsius is what the console reports and Fahrenheit is only taken when it is
-    printed; it is never converted, so a helper can tell which figure the
-    console actually gave.
-
-    The firmware fields come from parse_firmware_line, because this is the page
-    that names the firmware and the tool is to work it out for itself rather
-    than ask whoever is running it.
-    """
     out = {}
     for key, pattern in (("cpu_temp_c", CPU_TEMP), ("rsx_temp_c", RSX_TEMP)):
         match = pattern.search(text)
@@ -495,38 +316,22 @@ def parse_cpursx(text):
     if match:
         out["fan_mode"] = match.group(1).lower()
     firmware = parse_firmware_line(text)
-    # parse_identity reads Cobra and HEN from the whole page and every caller
-    # merges that dict with this one, so a blank from the firmware line is
-    # dropped here rather than allowed to erase the version the page gave
-    # somewhere else. The other four fields are always reported, empty or not.
     for key, value in firmware.items():
         if value or key not in ("cobra_version", "hen_version"):
             out[key] = value
     return out
 
 
-# --- storage ---------------------------------------------------------------
-
 DEVICE = re.compile(r"(?i)\b(dev_(?:hdd\d|usb\d{3}|sd|ms|cf|bdvd|flash\d?|"
                     r"ntfs\d*|blind|usb\d{1,3}))\b")
 SIZE_TOKEN = re.compile(r"([\d.]+)\s*(TB|GB|MB|KB|B)\b", re.IGNORECASE)
 
 
-#: webMAN's own pages say "HDD: 572.9 GB free" rather than naming the device
-#: the way a mount listing does. parse_storage matches device names, so it
-#: reads nothing from that wording and the figure was being dropped on a
-#: console that had reported it perfectly well.
 HDD_FREE = re.compile(
     r"(?i)\bHDD\b[^\n]{0,24}?([\d.,]+)\s*(TB|GB|MB|KB)\b[^\n]{0,12}?\bfree\b")
 
 
 def parse_hdd_free(text):
-    """Free bytes on the internal drive as webMAN's pages word it, or None.
-
-    Separate from parse_storage because that reads a mount listing, where the
-    device is named and the numbers are positional. This reads one sentence
-    meant for a person.
-    """
     match = HDD_FREE.search(text or "")
     if not match:
         return None
@@ -534,13 +339,6 @@ def parse_hdd_free(text):
 
 
 def parse_storage(text):
-    """Mounted devices with free and total space.
-
-    The two numbers are taken positionally, free then total, because every
-    layout seen prints them in that order and only some of them label which is
-    which. A line with one number is recorded with total unknown rather than
-    being guessed at.
-    """
     devices = {}
     for line in text.splitlines():
         match = DEVICE.search(line)
@@ -570,8 +368,6 @@ def parse_storage(text):
     return list(devices.values())
 
 
-# --- network ---------------------------------------------------------------
-
 NETWORK_FIELDS = (
     ("ip_address", r"(?i)\bIP(?:\s*address)?\b[:\s]*((?:\d{1,3}\.){3}\d{1,3})"),
     ("subnet_mask", r"(?i)\b(?:subnet\s*mask|netmask)\b[:\s]*"
@@ -600,8 +396,6 @@ def parse_network(text):
     return out
 
 
-# --- webMAN settings -------------------------------------------------------
-
 INPUT_TAG = re.compile(r"(?is)<input\b([^>]*)>")
 SELECT_TAG = re.compile(r"(?is)<select\b([^>]*)>(.*?)</select>")
 OPTION_TAG = re.compile(r"(?is)<option\b([^>]*)>(.*?)(?=<option|\Z)")
@@ -622,12 +416,6 @@ def _attrs(chunk):
 
 
 def parse_setup(body):
-    """webMAN's own settings, read off the setup form without submitting it.
-
-    The form is read as text and never posted back. That is the whole reason
-    this collector exists as a parser rather than as a request with parameters:
-    the same endpoint with a query string writes the settings.
-    """
     settings = {}
     for match in INPUT_TAG.finditer(body or ""):
         attrs = _attrs(match.group(1))
@@ -656,15 +444,7 @@ def parse_setup(body):
     return settings
 
 
-# --- boot_plugins.txt ------------------------------------------------------
-
 def parse_boot_plugins(text):
-    """Plugin paths in load order, with the commented out ones kept.
-
-    A plugin that is present but commented out is the single most useful line in
-    this file when something has stopped loading, so it is reported rather than
-    filtered.
-    """
     if isinstance(text, bytes):
         text = text.decode("utf-8", errors="replace")
     plugins = []
@@ -677,8 +457,6 @@ def parse_boot_plugins(text):
         if not path:
             continue
         if disabled and not re.match(r"(?i)^[/\\]|^\w+:", path):
-            # A comment that is prose rather than a path. Kept out of the list
-            # so a header line does not show up as a disabled plugin.
             continue
         plugins.append({
             "line": number,
@@ -690,7 +468,6 @@ def parse_boot_plugins(text):
 
 
 def parse_version_txt(text):
-    """/dev_flash/vsh/etc/version.txt, the exact firmware build."""
     if isinstance(text, bytes):
         text = text.decode("utf-8", errors="replace")
     out = {}
@@ -704,15 +481,6 @@ def parse_version_txt(text):
 
 
 def recode_ftp_line(line):
-    """A latin-1 decoded FTP line turned back into the text it was meant to be.
-
-    The control connection is read as latin-1 so that no byte can fail to
-    decode, which means a line arrives with every byte preserved but any real
-    UTF-8 filename mangled. latin-1 maps bytes 0-255 one to one, so re-encoding
-    recovers the original bytes exactly and they can then be decoded properly.
-    A line that is not valid UTF-8 keeps its latin-1 reading, which is the best
-    available guess and never raises.
-    """
     if not isinstance(line, str):
         return line
     raw = line.encode("latin-1", errors="replace")
@@ -722,21 +490,11 @@ def recode_ftp_line(line):
         return raw.decode("latin-1")
 
 
-# --- FTP greeting ----------------------------------------------------------
-
-# 220 webMANftpd 1.47.48q MOD [NTFS:0]
 FTP_BANNER = re.compile(r"(?i)webMANftpd\s+v?([\d.]+[a-z]?)")
 FTP_NTFS = re.compile(r"(?i)\[\s*NTFS\s*:\s*(\d+)\s*\]")
 
 
 def parse_ftp_banner(text):
-    """The greeting webMANftpd sends before anything is asked of it.
-
-    Worth parsing because it is free: the version and the number of mounted
-    NTFS volumes arrive with the connection that was being opened anyway, and
-    the NTFS count is the only direct statement of it the console makes
-    anywhere. Everything else about NTFS in this tool is inference.
-    """
     out = {}
     if not text:
         return out
@@ -750,11 +508,6 @@ def parse_ftp_banner(text):
     return out
 
 
-# --- discovery signature ---------------------------------------------------
-
-# Scored rather than matched on one string, because the root page differs
-# enormously between versions and a single marker either misses consoles or
-# picks up routers. Two independent markers is the bar.
 SIGNATURE_MARKERS = (
     (4, re.compile(r"(?i)webman")),
     (3, re.compile(r"(?i)cpursx\.ps3")),
@@ -769,7 +522,6 @@ SIGNATURE_THRESHOLD = 5
 
 
 def webman_score(body):
-    """Returns (score, markers). At or above SIGNATURE_THRESHOLD it is webMAN."""
     if isinstance(body, bytes):
         body = body.decode("utf-8", errors="replace")
     score = 0
@@ -786,30 +538,21 @@ def looks_like_webman(body):
     return webman_score(body)[0] >= SIGNATURE_THRESHOLD
 
 
-# --- local addresses -------------------------------------------------------
-
 IPV4 = re.compile(r"\b((?:\d{1,3}\.){3}\d{1,3})\b")
 IPCONFIG_V4 = re.compile(r"(?i)IPv4 Address[^\n:]*:\s*((?:\d{1,3}\.){3}\d{1,3})")
 IP_ADDR_V4 = re.compile(r"(?m)^\s*inet\s+((?:\d{1,3}\.){3}\d{1,3})/(\d{1,2})")
 
 
 def parse_ipconfig(text):
-    """IPv4 addresses out of Windows ipconfig output, loopback dropped."""
     return [address for address in IPCONFIG_V4.findall(text or "")
             if not address.startswith("127.")]
 
 
 def parse_ip_addr(text):
-    """IPv4 addresses out of ip addr output, loopback dropped."""
     return [address for address, _bits in IP_ADDR_V4.findall(text or "")
             if not address.startswith("127.")]
 
 
-# --- which adapter leads anywhere ------------------------------------------
-
-# A field line in ipconfig is "  Label . . . : value". The space before the
-# colon is what separates it from a wrapped IPv6 value underneath it, which
-# has colons of its own and no space in front of them.
 IPCONFIG_FIELD = re.compile(r"^\s+(?P<label>.+?)\s+:\s?(?P<value>.*)$")
 IP_ROUTE_DEFAULT = re.compile(
     r"(?m)^\s*(?:default|0\.0\.0\.0/0)\b(?P<rest>[^\n]*)$")
@@ -819,7 +562,6 @@ IP_ADDR_HEADER = re.compile(r"^\d+:\s*(?P<name>[^:@\s]+)")
 
 
 def _first_ipv4(text):
-    """The first thing in text that is really a dotted quad, or ""."""
     for candidate in IPV4.findall(text or ""):
         if all(int(part) < 256 for part in candidate.split(".")):
             return candidate
@@ -827,14 +569,6 @@ def _first_ipv4(text):
 
 
 def parse_ipconfig_adapters(text):
-    """Windows ipconfig split per adapter: name, IPv4 addresses, gateway.
-
-    The gateway is the whole point. An adapter with a default gateway is on a
-    network that leads somewhere; a Hyper-V, WSL or VMware host-only adapter
-    has an address and no gateway at all, and is the one the old picker kept
-    choosing. ipconfig prints the IPv6 gateway on the label line and the IPv4
-    one on a continuation line below it, so continuations are read as well.
-    """
     adapters = []
     current = None
     label = ""
@@ -842,8 +576,6 @@ def parse_ipconfig_adapters(text):
         if not raw.strip():
             continue
         if not raw[:1].isspace():
-            # An unindented line is an adapter heading, or the "Windows IP
-            # Configuration" banner, which simply ends up with no addresses.
             current = {"name": raw.strip().rstrip(":").strip(),
                        "addresses": [], "gateway": ""}
             adapters.append(current)
@@ -872,11 +604,6 @@ def parse_ipconfig_adapters(text):
 
 
 def parse_ip_addr_devices(text):
-    """ip addr output as [{"name", "addresses"}], loopback dropped.
-
-    Grouped by device because the default route names a device, and matching
-    it back to an address is the only way to know which address it belongs to.
-    """
     devices = []
     current = None
     for raw in (text or "").splitlines():
@@ -897,12 +624,6 @@ def parse_ip_addr_devices(text):
 
 
 def parse_ip_route_default(text):
-    """Default routes as [{"device", "gateway"}], in the order ip printed them.
-
-    A default route with no via, which is how a point-to-point VPN prints, is
-    still a default route, so the gateway comes back empty rather than the
-    whole entry being dropped.
-    """
     routes = []
     for match in IP_ROUTE_DEFAULT.finditer(text or ""):
         rest = match.group("rest")

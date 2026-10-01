@@ -1,32 +1,9 @@
-"""The artefact set: the one thing analysis is allowed to see.
-
-This is the boundary between the three layers. Collectors produce an ArtefactSet
-and never interpret it. Analysis consumes an ArtefactSet and never touches a
-socket. Presentation consumes both and never decides anything.
-
-The point of the boundary is that an ArtefactSet built from a live console and
-one loaded from a zip somebody emailed a year ago are the same object, so every
-rule works on both without knowing which it has. That is what makes it possible
-to run today's rules against last month's dump, and to analyse a console the
-helper has no access to.
-
-Everything in here is text. No artefact is binary, so a zip can be opened and
-read by a person, and so loading one cannot depend on anything but the standard
-library. A collector with binary data to record encodes it.
-
-The schema is documented in docs/artefact-schema.md. This module is the
-executable half of that document; if the two disagree, the document is wrong.
-"""
-
 import fnmatch
 import json
 import zipfile
 
 SCHEMA_VERSION = 1
 
-# Categories, in the order they are presented. Analysis must cope with any of
-# them being absent: a run where the user unticked a box produces a set with no
-# such category, which is not the same as a category that failed.
 CATEGORY_KEYS = ("system", "storage", "plugins", "crash_reports", "accounts",
                  "network", "webman_config", "games")
 
@@ -39,17 +16,8 @@ class ArtefactSet:
         self.files = dict(files or {})
         self._facts_cache = {}
 
-    # --- construction ------------------------------------------------------
-
     @classmethod
     def from_zip(cls, path):
-        """Load a diagnostic somebody else produced.
-
-        Tolerant on purpose: a zip from an older version of the tool, or one a
-        user has opened and re-saved, still loads. Anything that is not valid
-        UTF-8 text is skipped rather than failing the load, because one odd file
-        must not cost the helper the other forty.
-        """
         files = {}
         manifest = {}
         with zipfile.ZipFile(path) as archive:
@@ -71,7 +39,6 @@ class ArtefactSet:
 
     @classmethod
     def from_run(cls, run):
-        """Build the set a live run just produced, before it is written out."""
         files = {}
         for result in run.results:
             for name, text in result.artefacts:
@@ -116,8 +83,6 @@ class ArtefactSet:
         }
         return cls(manifest, files)
 
-    # --- manifest ----------------------------------------------------------
-
     @property
     def host(self):
         return self.manifest.get("target", "")
@@ -161,18 +126,9 @@ class ArtefactSet:
         return {}
 
     def status(self, key):
-        """One of ok, partial, failed, skipped, or absent when the category is
-        not in this set at all. Rules must treat absent as "cannot say" rather
-        than as "nothing found"."""
         return self.category(key).get("status", ABSENT)
 
     def collected(self, key):
-        """True when this category produced something worth reasoning over.
-
-        The single most common rule bug is drawing a conclusion from a category
-        that failed: "no USB devices found" and "we never managed to look" lead
-        to opposite advice. Rules call this first.
-        """
         return self.status(key) in ("ok", "partial")
 
     def notes(self, key):
@@ -181,10 +137,7 @@ class ArtefactSet:
     def error(self, key):
         return self.category(key).get("error")
 
-    # --- files -------------------------------------------------------------
-
     def facts(self, key):
-        """The parsed facts for one category, or {} when there are none."""
         if key not in self._facts_cache:
             raw = self.files.get(f"{key}/facts.json")
             try:
@@ -211,28 +164,16 @@ class ArtefactSet:
                       if fnmatch.fnmatch(name, pattern))
 
     def put(self, name, text):
-        """Used by the analysis layer to record its own output into the set.
-
-        Analysis writes findings back in so the zip carries the conclusions
-        alongside the evidence, and so a later run can see what an earlier rule
-        set concluded.
-        """
         self.files[name] = text
         self._facts_cache.pop(name.split("/", 1)[0], None)
 
-    # --- convenience used by several rule sets -----------------------------
-
     def devices(self):
-        """Mounted devices as storage recorded them. [] when not collected."""
         return list(self.facts("storage").get("devices", []))
 
     def game_folders(self):
-        """Mapping of "dev_hdd0/PS3ISO" to its folder record. {} when absent."""
         return dict(self.facts("games").get("folders", {}))
 
     def game_entries(self):
-        """Every title across every folder, each row carrying its device and
-        folder so a rule does not have to walk the nesting itself."""
         rows = []
         for key, folder in self.game_folders().items():
             for entry in folder.get("entries", []):
@@ -244,7 +185,6 @@ class ArtefactSet:
         return rows
 
     def boot_plugins(self):
-        """boot_plugins.txt entries. [] when not collected."""
         return list(self.facts("plugins").get("boot_plugins.txt", []))
 
     def __repr__(self):

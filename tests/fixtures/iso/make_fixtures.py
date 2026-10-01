@@ -1,22 +1,3 @@
-"""Builds the disc images the ISO identification tests run against.
-
-Committing real ISOs is out of the question and committing forty kilobytes of
-opaque blob is not much better, so the images are built here instead. Every
-offset in this file comes from ECMA-119 (ISO 9660) and ECMA-167 plus the UDF
-2.50 specification, and the point of writing them out longhand is that the
-fixtures then say what the parser is being asked to believe.
-
-The images are deliberately tiny. A real PS3 disc is 25 GB of which the first
-two directory sectors and one PARAM.SFO matter; these keep those and drop the
-rest, which is exactly the subset a ranged read pulls off a console anyway.
-
-Run it to drop the files in this directory for a look:
-
-    python3 tests/fixtures/iso/make_fixtures.py
-
-The tests do not need them on disk; they call the builders for the bytes.
-"""
-
 import os
 import struct
 
@@ -42,8 +23,6 @@ PS2_SYSTEM_CNF = ("BOOT2 = cdrom0:\\SLUS_217.82;1\r\n"
                   "VMODE = NTSC\r\n").encode("ascii")
 
 
-# --- little helpers --------------------------------------------------------
-
 def _both32(value):
     return struct.pack("<I", value) + struct.pack(">I", value)
 
@@ -57,8 +36,6 @@ def _pad(data, length, fill=b"\x00"):
 
 
 class Image:
-    """A sparse image addressed by logical block."""
-
     def __init__(self, sectors):
         self.data = bytearray(sectors * SECTOR)
 
@@ -69,10 +46,7 @@ class Image:
         return bytes(self.data)
 
 
-# --- PARAM.SFO -------------------------------------------------------------
-
 def param_sfo(fields=PS3_SFO_FIELDS):
-    """A PSF the way the PS3 writes one: header, index, keys, then data."""
     keys = bytearray()
     values = bytearray()
     index = bytearray()
@@ -84,8 +58,6 @@ def param_sfo(fields=PS3_SFO_FIELDS):
             fmt, raw, maximum = 0x0404, struct.pack("<I", value), 4
         else:
             encoded = value.encode("utf-8") + b"\x00"
-            # The console rounds the reserved size up; the used length is the
-            # honest one and is what a reader must trust.
             maximum = (len(encoded) + 3) & ~3
             fmt, raw = 0x0204, encoded
         entries.append((key_offset, fmt, len(raw), maximum, len(values)))
@@ -101,8 +73,6 @@ def param_sfo(fields=PS3_SFO_FIELDS):
     return bytes(header + index + keys + values)
 
 
-# --- ISO 9660 --------------------------------------------------------------
-
 def _dir_record(name, lba, length, is_dir):
     if name in (b"\x00", b"\x01"):
         raw = name
@@ -116,7 +86,7 @@ def _dir_record(name, lba, length, is_dir):
     record[1] = 0
     record[2:10] = _both32(lba)
     record[10:18] = _both32(length)
-    record[18:25] = bytes((126, 9, 14, 12, 0, 0, 0))     # 2026-09-14 12:00 UTC
+    record[18:25] = bytes((126, 9, 14, 12, 0, 0, 0))
     record[25] = 0x02 if is_dir else 0x00
     record[28:32] = _both16(1)
     record[32] = len(raw)
@@ -161,7 +131,6 @@ def _terminator():
 
 
 def _recognition(identifier):
-    """One BEA01/NSR02/TEA01 structure of the UDF recognition sequence."""
     descriptor = bytearray(SECTOR)
     descriptor[0] = 0
     descriptor[1:6] = identifier
@@ -170,13 +139,6 @@ def _recognition(identifier):
 
 
 def build_ps3_bridge(pad_to=None, sfo=None):
-    """A PS3 disc the way a dumper hands it over: ISO 9660 plus the UDF
-    recognition sequence, PARAM.SFO under PS3_GAME.
-
-    Real PS3 discs are UDF Bridge, so both filesystems are present and the ISO
-     9660 one is the cheap way in. Only the recognition sequence of the UDF
-    side is reproduced here; build_ps3_udf covers the UDF walk itself.
-    """
     sfo = sfo if sfo is not None else param_sfo()
     root_lba, game_lba, sfo_lba = 22, 23, 24
     sfo_sectors = max(1, (len(sfo) + SECTOR - 1) // SECTOR)
@@ -202,7 +164,6 @@ def build_ps3_bridge(pad_to=None, sfo=None):
 
 
 def build_ps2(pad_to=None, cnf=PS2_SYSTEM_CNF):
-    """A PS2 disc: plain ISO 9660, SYSTEM.CNF in the root."""
     root_lba, cnf_lba = 20, 21
     image = Image(cnf_lba + 1)
     root = _directory([("SYSTEM.CNF", cnf_lba, len(cnf), False)],
@@ -219,10 +180,7 @@ def build_ps2(pad_to=None, cnf=PS2_SYSTEM_CNF):
     return data
 
 
-# --- UDF -------------------------------------------------------------------
-
 def _crc16(data):
-    """The CRC-ITU-T UDF puts in every descriptor tag."""
     crc = 0
     for byte in data:
         crc ^= byte << 8
@@ -270,11 +228,11 @@ def _short_ad(length, position):
 
 def _partition_descriptor(start, length):
     body = bytearray(512 - 16)
-    struct.pack_into("<I", body, 0, 1)                       # sequence number
-    struct.pack_into("<H", body, 4, 1)                       # allocated
-    struct.pack_into("<H", body, 6, 0)                       # partition 0
+    struct.pack_into("<I", body, 0, 1)
+    struct.pack_into("<H", body, 4, 1)
+    struct.pack_into("<H", body, 6, 0)
     body[8:40] = _regid(b"+NSR03", 2)
-    struct.pack_into("<I", body, 168, 1)                     # read only
+    struct.pack_into("<I", body, 168, 1)
     struct.pack_into("<I", body, 172, start)
     struct.pack_into("<I", body, 176, length)
     body[180:212] = _regid(b"*ps3-diag fixture", 0)
@@ -289,10 +247,10 @@ def _logical_volume_descriptor(fileset_lbn):
     struct.pack_into("<I", body, 196, SECTOR)
     body[200:232] = _regid(b"*OSTA UDF Compliant", 0)
     body[232:248] = _long_ad(SECTOR, fileset_lbn)
-    struct.pack_into("<I", body, 248, 6)                     # map table length
-    struct.pack_into("<I", body, 252, 1)                     # one map
+    struct.pack_into("<I", body, 248, 6)
+    struct.pack_into("<I", body, 252, 1)
     body[256:288] = _regid(b"*ps3-diag fixture", 0)
-    body[424:430] = struct.pack("<BBHH", 1, 6, 1, 0)         # type 1 map
+    body[424:430] = struct.pack("<BBHH", 1, 6, 1, 0)
     return _tag(6, 0, bytes(body))
 
 
@@ -316,12 +274,11 @@ def _file_set_descriptor(root_lbn):
 
 
 def _file_entry(file_type, length, data_lbn, unique_id):
-    """A plain File Entry with one short allocation descriptor."""
     body = bytearray(176 - 16 + 8)
-    struct.pack_into("<H", body, 4, 4)                       # strategy 4
+    struct.pack_into("<H", body, 4, 4)
     struct.pack_into("<H", body, 8, 1)
-    body[11] = file_type                                     # 4 dir, 5 file
-    struct.pack_into("<H", body, 18, 0)                      # short_ad
+    body[11] = file_type
+    struct.pack_into("<H", body, 18, 0)
     struct.pack_into("<II", body, 20, 0xFFFFFFFF, 0xFFFFFFFF)
     struct.pack_into("<I", body, 28, 0o444)
     struct.pack_into("<H", body, 32, 1)
@@ -333,8 +290,8 @@ def _file_entry(file_type, length, data_lbn, unique_id):
     struct.pack_into("<I", body, 92, 1)
     body[112:144] = _regid(b"*ps3-diag fixture", 0)
     struct.pack_into("<Q", body, 144, unique_id)
-    struct.pack_into("<I", body, 152, 0)                     # no attributes
-    struct.pack_into("<I", body, 156, 8)                     # one short_ad
+    struct.pack_into("<I", body, 152, 0)
+    struct.pack_into("<I", body, 156, 8)
     body[160:168] = _short_ad(length, data_lbn)
     return _tag(261, 0, bytes(body))
 
@@ -342,7 +299,7 @@ def _file_entry(file_type, length, data_lbn, unique_id):
 def _file_identifier(name, icb_lbn, is_dir, parent=False):
     raw = b"" if parent else b"\x08" + name.encode("ascii")
     body = bytearray(38 - 16)
-    struct.pack_into("<H", body, 0, 1)                       # version 1
+    struct.pack_into("<H", body, 0, 1)
     body[2] = (0x08 if parent else 0) | (0x02 if is_dir else 0)
     body[3] = len(raw)
     body[4:20] = _long_ad(SECTOR, icb_lbn)
@@ -352,17 +309,9 @@ def _file_identifier(name, icb_lbn, is_dir, parent=False):
 
 
 def build_ps3_udf(pad_to=None, sfo=None):
-    """A PS3 image with no ISO 9660 filesystem at all, only UDF.
-
-    Not what a retail disc looks like, which is the point: it is what is left
-    when a tool rebuilds an image UDF-only, and it is the only thing that
-    exercises the UDF walker.
-    """
     sfo = sfo if sfo is not None else param_sfo()
     vds_lba = 32
     partition_start = 270
-    # Partition relative: 0 file set, 1 root ICB, 2 root data, 3 PS3_GAME ICB,
-    # 4 PS3_GAME data, 5 PARAM.SFO ICB, 6 PARAM.SFO data.
     image = Image(partition_start + 8)
     image.put(16, _recognition(b"BEA01"))
     image.put(17, _recognition(b"NSR02"))
@@ -392,23 +341,11 @@ def build_ps3_udf(pad_to=None, sfo=None):
     return data
 
 
-# --- the awkward ones ------------------------------------------------------
-
 def build_truncated(keep=40 * 1024):
-    """A PS3 image that stops after its volume descriptors.
-
-    The commonest real shape of this: a copy that was interrupted, so the
-    header parses, promises a directory at sector 22, and the file ends first.
-    """
     return build_ps3_bridge()[:keep]
 
 
 def build_not_an_iso(size=64 * 1024):
-    """Something with .iso on the end that is not an image.
-
-    Zero filled rather than random on purpose: a parser that finds structure in
-    zeros will find it in anything.
-    """
     return b"\x00" * size
 
 

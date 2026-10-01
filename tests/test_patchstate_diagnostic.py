@@ -1,21 +1,7 @@
-"""Two things patch-state detection got wrong on a real console.
-
-The console is the one at 192.168.50.95, and its game inventory is saved as
-tests/fixtures/patches/console/games-facts.json. It had Black Ops II patched by
-this very program, which the diagnostic then could not recognise, and it had
-Modern Warfare 3 as a disc image with no title update, which the diagnostic
-described by building a folder path out of the image's file name.
-
-Entirely offline, like everything else in this folder. Nothing here opens a
-socket or looks at a console.
-"""
-
 import json
 import os
 import unittest
 
-# support puts the repo root on the path, so it has to come first: importing
-# ps3diag before it means this module cannot be run on its own.
 from support import ROOT  # noqa: F401
 from ps3diag import patchstate
 from ps3diag.artefacts import ArtefactSet
@@ -24,18 +10,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CONSOLE_FACTS = os.path.join(HERE, "fixtures", "patches", "console",
                              "games-facts.json")
 
-# Read off the console after this program patched Black Ops II title update
-# 1.19, and the stock sizes of the same three files before it did.
 OURS_PATCHED = {"EBOOT.BIN": 6096288, "t6_ps3f.self": 6096288,
                 "t6mp_ps3f.self": 7215488}
 STOCK = {"EBOOT.BIN": 6108656, "t6_ps3f.self": 6108656,
          "t6mp_ps3f.self": 7254288}
-# The standalone repository's own build, signed by a different setup.
 REPO_PATCHED = {"EBOOT.BIN": 6095184, "t6mp_ps3f.self": 7214528}
 
 
 def artefacts(facts, status="ok"):
-    """An artefact set holding one games/facts.json and nothing else."""
     files = {"games/facts.json": json.dumps(facts)}
     manifest = {"schema_version": 1, "categories": [
         {"key": "games", "title": "Games", "status": status,
@@ -88,13 +70,6 @@ def rule_ids(artefact_set):
 
 
 class WhatThisToolItselfProduces(unittest.TestCase):
-    """The sizes this program's own patcher leaves behind read as patched.
-
-    They used not to: only the standalone repository's sizes were known, so a
-    console this program had just fixed came back "cannot tell whether the PSN
-    fix is applied", which is the one answer that was certainly wrong.
-    """
-
     def test_all_three_patched_files_read_as_applied(self):
         record = title(patchstate.patch_state(inventory(
             [folder("BLES01717")],
@@ -113,8 +88,6 @@ class WhatThisToolItselfProduces(unittest.TestCase):
         self.assertNotIn("bo2-psn-fix-not-applied", found)
 
     def test_the_other_signing_route_still_reads_as_applied(self):
-        # A file patched by the standalone repository is patched too, so both
-        # sets of sizes have to answer, not whichever was added last.
         record = title(patchstate.patch_state(inventory(
             [folder("BLES01717")],
             installed=installed("BLES01717", REPO_PATCHED))), "bo2")
@@ -131,10 +104,6 @@ class WhatThisToolItselfProduces(unittest.TestCase):
                              patchstate.UNPATCHED, name)
 
     def test_every_patched_size_belongs_to_the_file_it_was_read_from(self):
-        # t6_ps3f.self happens to come out the same size as EBOOT.BIN, but it
-        # is signed separately, so a size is only ever evidence for the file it
-        # was actually observed on. EBOOT.BIN's other patched size is not
-        # t6_ps3f.self's, and being handed it must not produce a guess.
         record = title(patchstate.patch_state(inventory(
             [folder("BLES01717")],
             installed=installed("BLES01717",
@@ -152,8 +121,6 @@ class WhatThisToolItselfProduces(unittest.TestCase):
 
 
 class ATitleUpdateThatIsNotInstalled(unittest.TestCase):
-    """The third state: the game is here, the files the fix patches are not."""
-
     def mw3_image(self):
         return {"name": "Call of Duty - Modern Warfare 3 (Europe).iso",
                 "kind": "file", "size": 17179869184, "title_id": None}
@@ -178,17 +145,12 @@ class ATitleUpdateThatIsNotInstalled(unittest.TestCase):
         self.assertNotIn("mw3-psn-fix-not-applied", found)
 
     def test_a_game_folder_with_no_update_reads_the_same_way(self):
-        # Not only disc images: a GAMES folder copy of a game that has never
-        # been run online is in exactly the same position.
         record = title(patchstate.patch_state(inventory(
             [folder("BLES01428")],
             installed=installed("BLES01717", STOCK))), "mw3")
         self.assertEqual(record["update_state"], patchstate.NO_UPDATE)
 
     def test_an_uncollected_game_folder_is_cannot_tell_and_not_no_update(self):
-        # installed_titles missing altogether means nobody listed
-        # /dev_hdd0/game. Saying "no title update is installed" from that would
-        # be inventing a reading of a listing that was never taken.
         artefact_set = inventory([folder("BLES01428")])
         record = title(patchstate.patch_state(artefact_set), "mw3")
         self.assertEqual(record["update_state"], patchstate.UNKNOWN)
@@ -211,13 +173,6 @@ class ATitleUpdateThatIsNotInstalled(unittest.TestCase):
 
 
 class NoDiscImageIsEverTreatedAsAFolder(unittest.TestCase):
-    """A .iso is a file. A path with one in the middle of it is nonsense.
-
-    The console reported "...Modern Warfare 3 (Europe).iso/default_mp.self was
-    not listed", which reads to someone without technical knowledge as though
-    their game were damaged.
-    """
-
     def paths(self, payload):
         return json.dumps(payload)
 
@@ -239,9 +194,6 @@ class NoDiscImageIsEverTreatedAsAFolder(unittest.TestCase):
         self.assertIn(".iso", record["location"])
 
     def test_the_real_console_reports_black_ops_ii_as_fixed(self):
-        # The same console, the same run: the game it had patched is reported
-        # as patched and the game it had not updated is reported as not needing
-        # anything yet.
         artefact_set = console()
         record = title(patchstate.patch_state(artefact_set), "bo2")
         self.assertEqual(record["update_state"], patchstate.INSTALLED)

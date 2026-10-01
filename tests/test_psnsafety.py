@@ -1,14 +1,3 @@
-"""Tests for the PSN safety check.
-
-Two things are being protected here. The first is the usual one: the right
-conclusion from the right facts. The second matters more, which is that a
-category that never ran is never reported as a category that found nothing,
-because those two produce opposite advice and only one of them is honest.
-
-Everything runs offline against sets built in memory or the small zips in
-tests/fixtures/psn. Nothing here touches a console.
-"""
-
 import json
 import unittest
 
@@ -18,8 +7,6 @@ from ps3diag import psnsafety
 
 
 def make_set(system=None, plugins=None, webman=None, statuses=None):
-    """A set carrying only the categories a test cares about, so that
-    "absent" is the default and has to be overridden deliberately."""
     statuses = dict(statuses or {})
     categories = []
     files = {}
@@ -58,7 +45,6 @@ CEX_CLOSED = dict(CEX_OPEN, syscall_state="disabled")
 
 
 def all_strings(payload):
-    """Every string in the assessment, for the wording checks."""
     out = []
     if isinstance(payload, dict):
         for key, value in payload.items():
@@ -98,8 +84,6 @@ class SyscallTest(FixtureCase):
         self.assertNotIn("psn-syscalls-open", ids)
 
     def test_closed_syscalls_do_not_become_an_all_clear(self):
-        # Syscalls off still leaves modified firmware underneath, and the
-        # wording must not turn "one signal removed" into "nothing to see".
         assessment = psnsafety.assessment(
             make_set(system=CEX_CLOSED))["assessment"]
         self.assertEqual(assessment["psn_visible_configuration"], "yes")
@@ -228,9 +212,6 @@ class PluginTest(FixtureCase):
 
 
 class NotCollectedTest(FixtureCase):
-    """The category that never ran must never read as the category that
-    found nothing."""
-
     def test_failed_plugins_are_unknown_rather_than_clean(self):
         artefacts = make_set(system=CEX_OPEN,
                              statuses={"plugins": "failed",
@@ -319,9 +300,6 @@ class WordingTest(FixtureCase):
 
 
 class MalformedTest(FixtureCase):
-    """Nothing in analysis may raise, including on facts nothing sane
-    produced."""
-
     def test_empty_facts_do_not_raise(self):
         artefacts = make_set(system={}, plugins={}, webman={})
         psnsafety.assessment(artefacts)
@@ -373,8 +351,6 @@ class MalformedTest(FixtureCase):
 
 class IntegrationTest(FixtureCase):
     def test_the_names_ps3diag_analysis_reaches_for_exist(self):
-        # analysis.py loads this pass by name, so the names are part of the
-        # contract and not an implementation detail.
         from ps3diag import analysis
         wanted = {(module, attribute)
                   for module, attribute, _why in analysis.PASSES

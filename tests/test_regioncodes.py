@@ -1,5 +1,3 @@
-"""Region code tests: title IDs and console model numbers."""
-
 from support import FixtureCase
 from ps3diag import regioncodes
 

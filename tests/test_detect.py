@@ -1,14 +1,3 @@
-"""Finding installations, and refusing to guess about unknown ones.
-
-Everything here is offline. The one test that uses the real FTP transport
-points it at a mock bound to 127.0.0.1.
-
-None of this has ever run against a console with Call of Duty installed on it.
-The console the tool was developed against had five homebrew folders under
-/dev_hdd0/game and no games at all, which is the listing in
-fixtures/detect/list_game_real_console.txt.
-"""
-
 import ftplib
 
 from support import FixtureCase, fixture
@@ -22,13 +11,6 @@ GAME = "/dev_hdd0/game"
 
 
 class FakeLister:
-    """LIST out of a dict, and a 550 for anything else.
-
-    A path the console does not have is a permanent refusal, not a dead link,
-    and detect has to tell the two apart: one is a title with no update yet and
-    the other is a console that has stopped answering.
-    """
-
     def __init__(self, listings, fail_on=None, error=None):
         self.listings = {key.rstrip("/") or "/": value
                          for key, value in listings.items()}
@@ -51,7 +33,6 @@ def usrdir(title_id):
 
 
 def mock_lister(case, **kwargs):
-    """The real transport, pointed at a mock console on 127.0.0.1."""
     server = MockWebmanFtp(**kwargs).start()
     case.addCleanup(server.stop)
     port = server.port
@@ -68,7 +49,6 @@ def mock_lister(case, **kwargs):
 
 
 def param_sfo(version, title_id="BLES01717"):
-    """A PSF the way the console writes one, carrying one APP_VER."""
     return make_fixtures.param_sfo((("APP_VER", version),
                                     ("CATEGORY", "GD"),
                                     ("TITLE", "Call of Duty: Black Ops II"),
@@ -80,14 +60,11 @@ def listing(*parts):
 
 
 def folders(*names):
-    """A /dev_hdd0/game listing holding exactly these title folders."""
     return "".join("drwxrwxrwx   1 root     root            0 Sep 06 19:51 "
                    "%s\n" % name for name in names)
 
 
 class Ready(FixtureCase):
-    """The happy case, driven through the real transport at a mock console."""
-
     def setUp(self):
         self.lister = mock_lister(self)
         self.report = detect.find_installations(self.lister)
@@ -119,9 +96,6 @@ class Ready(FixtureCase):
                              ["kind", "modified", "name", "size"])
 
     def test_nothing_that_is_not_ours_is_picked_up(self):
-        # NPEB02143 and PSNPATCH are both under /dev_hdd0/game and neither is
-        # a Call of Duty. A false positive here is a patcher offering to
-        # rewrite somebody's unrelated game.
         found = {item.title_id for item in self.report.installations}
         self.assertNotIn("NPEB02143", found)
         self.assertNotIn("PSNPATCH", found)
@@ -142,8 +116,6 @@ class States(FixtureCase):
         return detect.find_installations(FakeLister(listings, **kwargs))
 
     def test_no_update_when_there_is_no_usrdir(self):
-        # The common case, and not an error: the game is installed from disc
-        # or ISO but the title update has never been downloaded.
         report = self.report({GAME: listing("list_game_regional.txt"),
                               usrdir("BLES01717"): listing(
                                   "list_usrdir_bo2.txt")})
@@ -156,8 +128,6 @@ class States(FixtureCase):
                       rows["BLES01718"].tu_detail)
 
     def test_not_found_on_a_console_shaped_like_the_real_one(self):
-        # Exactly what /dev_hdd0/game held on the console this was built
-        # against: homebrew, a PSN title, and no Call of Duty anywhere.
         report = self.report({GAME: listing("list_game_real_console.txt")})
         self.assertEqual(report.installations, [])
         for key in ("bo2", "mw3"):
@@ -178,10 +148,6 @@ class States(FixtureCase):
         rows = {item.title_id: item for item in report.installations}
         self.assertEqual(sorted(rows), ["BLJS10032"])
         variant = rows["BLJS10032"]
-        # Its files are Black Ops II's, so it is offered as an untested
-        # release of Black Ops II and reaches no other screen. Turning up
-        # elsewhere is the fault that had the Black Ops 1 screen offering
-        # somebody Ghosts.
         self.assertEqual(variant.title_key, "bo2")
         self.assertTrue(variant.untested)
         self.assertFalse(variant.verified)
@@ -190,17 +156,6 @@ class States(FixtureCase):
         self.assertEqual(report.for_title("mw3")[0].state, detect.NOT_FOUND)
 
     def test_unnamed_releases_are_offered_rather_than_collected_up(self):
-        """Three Call of Duty folders the table cannot name.
-
-        They used to be gathered into one sentence saying they would be left
-        alone. Their files say which game they are, so each is offered as an
-        untested release of that game instead, and there is nothing to
-        collect.
-        """
-        # None of these three is in the table. BLES00683 used to be one of
-        # them and is Modern Warfare 2's own release now, so it would be
-        # named by its title ID rather than by the files beside it, which is
-        # a different case from the one this test is about.
         report = self.report({
             GAME: folders("BLES01944", "BLES01945", "BLES02077"),
             usrdir("BLES01944"): listing("list_usrdir_bo2.txt"),
@@ -217,24 +172,12 @@ class States(FixtureCase):
                           if "left alone" in note], [])
 
     def test_a_folder_that_could_be_two_games_is_the_one_case_left(self):
-        """The only honest refusal that remains.
-
-        A folder holding the naming files of more than one game cannot be
-        attributed from the listing alone, so it is left alone and said to be
-        left alone.
-        """
-        # Three games now: both Modern Warfare titles ship a default_mp.self,
-        # so that name on its own says even less than it did.
         self.assertEqual(
             sorted(titles.keys_for_files(
                 ["t5mp_ps3f.self", "default_mp.self"])),
             ["bo1", "mw2", "mw3"])
 
     def test_bljm61034_is_never_treated_as_black_ops_two(self):
-        # It was in an earlier draft of the table and Sony's manifest returns
-        # nothing for it. Here it is sitting on the console with a USRDIR full
-        # of Black Ops II looking files, which is the way it would get patched
-        # by accident.
         self.assertIn("BLJM61034", titles.NOT_A_TITLE)
         self.assertIsNone(titles.config_for("BLJM61034"))
         report = self.report({
@@ -259,7 +202,6 @@ class Robustness(FixtureCase):
                          ["BLES01717"])
         self.assertTrue(any("stopped answering" in note
                             for note in report.notes), report.notes)
-        # The walk stops rather than hammering a console that has gone.
         self.assertNotIn(usrdir("BLUS31011") + "/", lister.asked)
 
     def test_a_dropped_control_connection_through_the_real_transport(self):
@@ -298,8 +240,6 @@ class Robustness(FixtureCase):
 
 
 class TitleUpdateVersion(FixtureCase):
-    """Reported where there is evidence, and honest where there is not."""
-
     def listings(self):
         return {GAME: listing("list_game_regional.txt"),
                 usrdir("BLES01717"): listing("list_usrdir_bo2.txt"),
@@ -316,8 +256,6 @@ class TitleUpdateVersion(FixtureCase):
         rows = {item.title_id: item for item in report.installations}
         self.assertEqual(rows["BLES01717"].tu_version, "1.19")
         self.assertIn("APP_VER", rows["BLES01717"].tu_detail)
-        # The second title has no PARAM.SFO to read, so it says so rather than
-        # borrowing the answer from the first.
         self.assertIsNone(rows["BLES01718"].tu_version)
         self.assertIn("could not be read", rows["BLES01718"].tu_detail)
 
@@ -341,7 +279,6 @@ class TitleUpdateVersion(FixtureCase):
         self.assertIn("connection reset", rows["BLES01717"].tu_detail)
 
     def test_read_through_the_real_transport_by_default(self):
-        # No reader is passed: the lister's own capped binary read is used.
         lister = mock_lister(
             self, files={f"{GAME}/BLES01717/PARAM.SFO": param_sfo("01.19")})
         report = detect.find_installations(lister)
@@ -349,15 +286,11 @@ class TitleUpdateVersion(FixtureCase):
         self.assertEqual(rows["BLES01717"].tu_version, "1.19")
         self.assertIn(f"{GAME}/BLES01717/PARAM.SFO",
                       rows["BLES01717"].tu_detail)
-        # The console has no PARAM.SFO for the other title, which costs the
-        # version and nothing else.
         self.assertEqual(rows["BLES01428"].state, detect.READY)
         self.assertIsNone(rows["BLES01428"].tu_version)
         self.assertIn("could not be read", rows["BLES01428"].tu_detail)
 
     def test_the_usrdir_copy_is_tried_when_the_folder_has_none(self):
-        # Which of the two carries APP_VER on a real console is unverified, so
-        # both are tried.
         lister = mock_lister(
             self,
             files={f"{usrdir('BLES01717')}/PARAM.SFO": param_sfo("01.09")})
@@ -397,8 +330,6 @@ class TitleUpdateVersion(FixtureCase):
         self.assertEqual(rows["BLES01717"].tu_version, "1.09")
 
     def test_an_update_package_hash_is_never_mistaken_for_disk_evidence(self):
-        # update_for maps Sony's package hash to a version. Nothing on the
-        # console's disk hashes to it, so it is not used here at all.
         self.assertEqual(
             titles.update_for("BLES01717",
                               "87c75a80a1df1518b5b2212c3c258ac7ef9094ac"),

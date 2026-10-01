@@ -1,35 +1,4 @@
 #!/usr/bin/env python3
-"""Write docs/tested-releases.md out of the tables the program itself uses.
-
-Generated rather than kept by hand. The list of releases each fix recognises
-lives in ps3tools/titles.py because that is what the program reads at run
-time, and a second copy of it in a document is a copy that goes stale the
-first time somebody adds a title ID and forgets. This reads that table, works
-each region out of the title ID itself with ps3diag.regioncodes, and writes
-the page. Run it after changing titles.py.
-
-What it will not do is invent a test result. Every release is reported in one
-of three states and the difference between them is the whole point of the
-page:
-
-  Confirmed on hardware   somebody patched this release, put it back on a
-                          console and watched the game work. These are the
-                          entries in a title's skus table, plus the build
-                          named in its confirmed_on note below.
-
-  Reference data recorded the update package hashes for this release have
-                          been read off Sony's manifests, so the program can
-                          say which title update is installed. It does not
-                          mean the fix has been seen working on it.
-
-  Recognised              the program knows this is the game and will attempt
-                          the fix. Nobody has reported back on it. This is
-                          most of the list and it is not a defect: whether the
-                          fix suits a release is settled by trying to decrypt
-                          one of its files, which costs nothing and cannot go
-                          wrong quietly.
-"""
-
 import os
 import sys
 
@@ -41,27 +10,14 @@ from ps3tools import titles                                # noqa: E402
 
 PAGE = os.path.join(HERE, "tested-releases.md")
 
-#: The builds somebody has actually watched the fix work on, and the title
-#: update each was on. Written here rather than derived, because it is a
-#: statement about what a person did and there is nowhere else it lives.
-#:
-#: A title may have more than one. Black Ops has two, which is what makes the
-#: claim about that fix finding its own patch site something more than a
-#: claim: the two are different regions of the same game and the fix was not
-#: told anything about either of them.
 CONFIRMED = {
     "bo2": (("BLES01717", "1.19"),),
     "mw3": (("BLES01428", "1.24"),),
     "bo1": (("BLES01031", "1.13"), ("BLUS30591", "1.13")),
 }
 
-#: The order the titles appear in, which is the order of the cards on the
-#: README rather than alphabetical.
 ORDER = ("bo2", "mw3", "bo1", "mw2")
 
-#: Anything true about one release that the tables above cannot say, keyed by
-#: title ID. These are facts about how a release is built rather than about
-#: whether the fix works on it, so they do not belong in the status column.
 PER_RELEASE = {
     "BLUS30591": (
         "Confirmed by OpenResty on a console running Evilnat with webMAN and "
@@ -88,8 +44,6 @@ PER_RELEASE = {
         "state is reported as such rather than patched."),
 }
 
-#: The games with no fix, said once each so that somebody arriving from the
-#: README card lands on something rather than on a missing anchor.
 NO_FIX = (
     ("world-at-war", "World at War",
      "Lobbies are reported as failing to connect. Not investigated, and no "
@@ -111,7 +65,6 @@ RECOGNISED_NOTE = "Recognised, not reported on"
 
 
 def region_of(title_id):
-    """The region and the medium, worked out of the title ID itself."""
     found = regioncodes.describe_title_id(title_id)
     region = found.get("region") or "unknown"
     media = found.get("media")
@@ -127,7 +80,6 @@ def confirmed_builds(key):
 
 
 def state_of(key, title_id):
-    """Which of the three things this release is, and nothing stronger."""
     if any(build == title_id for build, _update in confirmed_builds(key)):
         return CONFIRMED_NOTE
     if titles.sku_for(title_id):
@@ -136,14 +88,12 @@ def state_of(key, title_id):
 
 
 def updates_for(title_id):
-    """The title updates whose package hash is recorded, as a sentence."""
     sku = titles.sku_for(title_id) or {}
     got = sorted(sku.get("updates", {}))
     return ", ".join(got) if got else ""
 
 
 def table_for(key):
-    """One release per row: the ID, where it sold, and what is known of it."""
     config = titles.TITLES[key]
     rows = ["| Title ID | Region | Media | Status | Update hashes |",
             "| --- | --- | --- | --- | --- |"]
@@ -159,7 +109,6 @@ def table_for(key):
 
 
 def tally(key):
-    """How many releases are in each state, for the line above the table."""
     config = titles.TITLES[key]
     counted = {}
     for title_id in config["title_ids"]:
@@ -171,7 +120,6 @@ def tally(key):
 
 
 def confirmed_sentence(key):
-    """The builds somebody has watched this fix work on, as one sentence."""
     builds = confirmed_builds(key)
     said = " and on ".join(f"{build}, title update {update}"
                            for build, update in builds)

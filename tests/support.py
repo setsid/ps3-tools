@@ -1,13 +1,9 @@
-"""Shared test helpers. Nothing here touches the network."""
-
 import os
 import sys
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FIXTURES = os.path.join(ROOT, "tests", "fixtures")
-# Fixture generators are importable by name. They build their data in memory
-# rather than committing blobs, so a test that wants a disc image asks for one.
 GENERATORS = os.path.join(FIXTURES, "iso")
 for path in (ROOT, GENERATORS):
     if path not in sys.path:

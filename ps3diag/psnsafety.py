@@ -1,24 +1,3 @@
-"""What this console looks like to PSN, before anybody signs in.
-
-This is the one part of the tool where being wrong in either direction is
-expensive: told it is fine, somebody loses an account; told it is hopeless,
-somebody throws away a working console. So this module reports and does not
-rate. There is no score, no traffic light and no verdict, because a number
-would imply a precision that nothing here has. It states what was observable,
-names the things that are known to be observable by somebody else, says plainly
-what it could not see, and leaves the decision with the person reading it.
-
-Three limits are structural rather than fixable, and every caller has to carry
-them: this tool sees what webMAN reports over the network and PSN sees the
-console itself; a plugin's name is not its behaviour, so a spoofer being
-present is not a spoofer working; and what Sony currently checks for is not
-knowable from here.
-
-Absent is not empty, as everywhere else in analysis. A plugins category that
-never ran means the plugin picture is unknown, which is emphatically not the
-same as a console with no plugins, and the wording keeps those apart.
-"""
-
 import json
 import re
 
@@ -27,14 +6,10 @@ from .findings import Finding
 SCHEMA_VERSION = 1
 ARTEFACT_NAME = "psn/safety.json"
 
-# The parser records whatever word the page used, so both vocabularies appear.
 OPEN_SYSCALLS = ("enabled", "open")
 CLOSED_SYSCALLS = ("disabled", "closed", "blocked")
 PARTIAL_SYSCALLS = ("partial",)
 
-# Matched against the plugin's file name only, which is all a diagnostic over
-# the network has. A match says "this is named like a thing that claims to
-# change what PSN sees" and nothing whatsoever about whether it does.
 SPOOFER_PATTERNS = (
     (re.compile(r"(?i)psn[\s_-]*patch"), "PSNPatch",
      "named for the tool whose stated purpose is to undo or hide custom "
@@ -51,8 +26,6 @@ SPOOFER_PATTERNS = (
      "PSID is part of the console identity that PSN reads"),
 )
 
-# Not spoofers. Named separately because they touch the same machinery and a
-# reader is better off seeing them listed than discovering them later.
 PSN_RELEVANT_PATTERNS = (
     (re.compile(r"(?i)webftp_server|webman"), "webMAN MOD",
      "the server this diagnostic talked to; it can switch the extra custom "
@@ -86,11 +59,7 @@ ALWAYS_UNKNOWN = (
 )
 
 
-# --- tolerant readers ------------------------------------------------------
-
 def _text(value):
-    """Facts may have been written by an older version of the tool, so no
-    field is assumed to be the type this module would like it to be."""
     if value is None:
         return ""
     if isinstance(value, (list, tuple)):
@@ -105,7 +74,6 @@ def _rows(value):
 
 
 def _entry_name(entry):
-    """A plugin row, whether it arrived as a record or as a bare name."""
     if isinstance(entry, dict):
         name = _text(entry.get("name"))
         if name:
@@ -120,8 +88,6 @@ def _match_patterns(name, table):
             return label, why
     return None, None
 
-
-# --- what the system category says ----------------------------------------
 
 def _system_view(artefact_set):
     view = {
@@ -160,8 +126,6 @@ def _system_view(artefact_set):
     if named_build:
         view["kind"] = "cfw"
     elif view["hen_version"] or "hen" in lowered:
-        # HEN runs on official or hacked-official firmware, which is a
-        # different thing to see than a replaced firmware, so it is kept apart.
         view["kind"] = "hen"
     elif "hfw" in lowered:
         view["kind"] = "hfw"
@@ -171,8 +135,6 @@ def _system_view(artefact_set):
         view["kind"] = "none-detected"
     return view
 
-
-# --- what the plugins category says ---------------------------------------
 
 def _plugin_view(artefact_set):
     view = {
@@ -187,9 +149,6 @@ def _plugin_view(artefact_set):
 
     facts = artefact_set.facts("plugins")
     candidates = []
-    # Through the accessor, but only when the facts really hold a list: a
-    # hand-edited facts.json with a string there would otherwise be walked a
-    # character at a time.
     boot = (artefact_set.boot_plugins()
             if isinstance(facts.get("boot_plugins.txt"), (list, tuple)) else [])
     for entry in boot:
@@ -239,12 +198,6 @@ def _plugin_view(artefact_set):
 
 
 def _settings_view(artefact_set):
-    """Only whatever the setup form itself calls PSN or syscall related.
-
-    Read by key rather than against a list of known setting names, because
-    webMAN's form changes between versions and a guessed key name that has
-    moved would silently report nothing.
-    """
     view = {"collected": artefact_set.collected("webman_config"),
             "mentions": []}
     if not view["collected"]:
@@ -258,8 +211,6 @@ def _settings_view(artefact_set):
             view["mentions"].append(f"{_text(key)} = {_text(settings[key])}")
     return view
 
-
-# --- the assessment --------------------------------------------------------
 
 def _firmware_phrase(system):
     if system["firmware_type"] in ("DEX", "DECR"):
@@ -278,9 +229,6 @@ def _firmware_phrase(system):
 
 
 def _statement(system, plugins):
-    """One or two plain sentences. Deliberately descriptive: it says what is
-    visible and stops, because any sentence about what would happen next would
-    be a prediction this tool has no basis for."""
     if not system["collected"] and not plugins["collected"]:
         return ("Too little was collected from this console to say what it "
                 "would look like to PSN. Nothing here should be read as "
@@ -311,8 +259,6 @@ def _statement(system, plugins):
                 "most important thing about how it looks to PSN is unknown.")
 
     if system["kind"] == "cfw":
-        # Without a name this used to fall back to the word "custom" and then
-        # append "custom firmware" to it, giving "custom custom firmware".
         name = system["cfw_name"]
         tail = (f"It is running {name} custom firmware" if name
                 else "It is running custom firmware")
@@ -442,8 +388,6 @@ def _unknowns(system, plugins, settings):
 
 
 def _psn_visible(system, plugins):
-    """Three states on purpose. "Unknown" has to survive all the way to the
-    reader rather than collapsing into "no"."""
     if not system["collected"]:
         return "unknown"
     if system["syscalls"] == "open" or system["syscalls"] == "partial":
@@ -451,7 +395,6 @@ def _psn_visible(system, plugins):
     if system["syscalls"] == "unknown":
         return "unknown"
     if system["firmware_type"] in ("DEX", "DECR") or system["markers"]:
-        # Syscalls closed still leaves a modified console underneath.
         return "yes"
     if not plugins["collected"]:
         return "unknown"
@@ -459,7 +402,6 @@ def _psn_visible(system, plugins):
 
 
 def assessment(artefact_set):
-    """The whole assessment, in the shape psn/safety.json carries."""
     system = _system_view(artefact_set)
     plugins = _plugin_view(artefact_set)
     settings = _settings_view(artefact_set)
@@ -476,22 +418,13 @@ def assessment(artefact_set):
 
 
 def record(artefact_set):
-    """Write the assessment into the set under its reserved name.
-
-    ps3diag.analysis writes the artefact itself from what assessment() returns,
-    so this is for a caller driving the pass on its own.
-    """
     payload = assessment(artefact_set)
     artefact_set.put(ARTEFACT_NAME,
                      json.dumps(payload, indent=2, sort_keys=True))
     return payload
 
 
-# --- findings for the rules and report layers -----------------------------
-
 def findings_for(artefact_set):
-    """Findings, for the rules engine. The full picture stays in the
-    assessment; these are only the parts that a reader has to be told."""
     system = _system_view(artefact_set)
     plugins = _plugin_view(artefact_set)
     out = []
@@ -616,7 +549,5 @@ def findings_for(artefact_set):
     return out
 
 
-# The names the rest of the tool uses to reach this pass are findings_for and
-# assessment; these are here for anything that reached for the longer ones.
 assess = assessment
 psn_findings = findings_for

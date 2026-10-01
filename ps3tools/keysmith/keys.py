@@ -1,31 +1,3 @@
-"""Keysets, read from a file this code chooses the path of.
-
-scetool looks for data/keys relative to the working directory, so whether it
-works depends on where it was started from, and a file with the wrong line
-endings comes out as "Could not decrypt header" rather than anything about
-lines. Both of those are fixed here: the path is always given explicitly, and
-the parser treats CR, LF and CRLF alike and says exactly which line it could
-not read.
-
-The file format is naehrwert's, so an existing keys file works unchanged:
-
-    [appldr]
-    type=SELF
-    revision=0010
-    version=0003005500000000
-    self_type=NPDRM
-    erk=<64 hex>
-    riv=<32 hex>
-    pub=<80 hex>
-    priv=<42 hex>
-    ctype=<hex>
-
-More than one keyset can carry the same revision. Rather than picking the
-first and hoping, every candidate is returned in file order and the caller
-tries each: a SELF says whether the key was right, because the metadata info
-decrypts with two blocks of padding that are zero and otherwise are not.
-"""
-
 import os
 import re
 
@@ -36,8 +8,6 @@ SETTING = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$")
 
 
 class KeySet:
-    """One entry out of the keys file."""
-
     def __init__(self, name, fields, source="", line=0):
         self.name = name
         self.fields = fields
@@ -94,7 +64,6 @@ class KeySet:
 
     @property
     def key(self):
-        """Keysets that carry a bare key rather than an erk/riv pair."""
         return self._hex("key")
 
     @property
@@ -120,8 +89,6 @@ class KeySet:
 
 
 class KeyStore:
-    """Every keyset in one file, with lookups that never guess silently."""
-
     def __init__(self, keysets, source=""):
         self.keysets = list(keysets)
         self.source = source
@@ -132,9 +99,6 @@ class KeyStore:
         name = ""
         fields = {}
         start = 0
-        # splitlines handles CR, LF and CRLF alike, which is the whole of the
-        # line endings problem. A keys file saved on Windows, edited on Linux,
-        # or passed through a chat client all read the same.
         for number, raw in enumerate(text.splitlines(), start=1):
             line = raw.strip()
             if not line or line.startswith(("#", ";")):
@@ -182,13 +146,9 @@ class KeyStore:
             raise SceError(f"the keys file could not be read "
                            f"({exc.strerror})",
                            path=path, field="keys file") from None
-        # Decoded as latin-1 so that no byte can fail to decode. Everything
-        # meaningful in the file is ASCII, and a stray byte in a comment should
-        # not stop the keys loading.
         return cls.from_text(raw.decode("latin-1"), source=str(path))
 
     def named(self, name):
-        """The single keyset with this name, for the NP_* entries."""
         found = [keyset for keyset in self.keysets if keyset.name == name]
         if not found:
             raise KeyNotFound(f"no keyset named [{name}]", path=self.source,
@@ -203,12 +163,6 @@ class KeyStore:
         return self.named(name).key
 
     def candidates(self, self_type, revision):
-        """Every SELF keyset that could be the right one, in file order.
-
-        More than one keyset can share a revision. Returning all of them and
-        letting the file say which was right beats picking one and reporting a
-        decryption failure that names no cause.
-        """
         return [keyset for keyset in self.keysets
                 if keyset.type == "SELF"
                 and keyset.self_type == self_type
@@ -229,17 +183,6 @@ class KeyStore:
 
 
 def default_path():
-    """The keys file shipped inside this package.
-
-    Worked out from this module's own path and never from the working
-    directory. That is the scetool behaviour this replaces: the same command
-    worked or failed depending on which folder it was typed in, and the
-    failure came out as "Could not decrypt header".
-
-    Under PyInstaller the package is unpacked below sys._MEIPASS and
-    __file__ still points inside it, so this keeps working in a frozen build
-    without the caller passing anything.
-    """
     return os.path.join(os.path.dirname(os.path.abspath(__file__)),
                         "data", "keys")
 
@@ -248,7 +191,6 @@ _CACHE = {}
 
 
 def load(path=""):
-    """The keystore at this path, read once and kept."""
     path = path or default_path()
     key = os.path.abspath(path)
     if key not in _CACHE:

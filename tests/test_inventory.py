@@ -1,13 +1,3 @@
-"""One walk of one console, keyed on title ID.
-
-This replaced five separate walks that could not see each other's answers. The
-failure that paid for it: Transfer games offered fourteen disc images totalling
-144.6 GB with six of those games already installed on the console, because it
-matched on file name and an installed game is not a file.
-
-Nothing here opens a socket. The lister is a dict with a list_dir on it.
-"""
-
 import ftplib
 import unittest
 
@@ -15,11 +5,6 @@ from ps3tools import inventory
 
 
 def listing(rows):
-    """A Unix LIST as webMANftpd sends one. (name, size, is_directory).
-
-    Every real listing starts with "." and "..", so every listing here does
-    too. A walk that counted them reported two games on an empty console.
-    """
     lines = ["drwxrwxrwx   1 root  root         0 Jan  1 00:00 .",
              "drwxrwxrwx   1 root  root         0 Jan  1 00:00 .."]
     for name, size, is_directory in rows:
@@ -30,8 +15,6 @@ def listing(rows):
 
 
 class FakeLister:
-    """Reads a dict. A path it does not know is a 550, as a console says."""
-
     def __init__(self, listings=None, dies_at=None):
         self.listings = dict(listings or {})
         self.dies_at = dies_at
@@ -54,8 +37,6 @@ PACKAGES = "/dev_hdd0/packages/"
 
 
 class OneConsole(unittest.TestCase):
-    """A console holding the same game in four different shapes."""
-
     def setUp(self):
         self.lister = FakeLister({
             GAME: [("BLES01428", 0, True), ("BLES02077", 0, True)],
@@ -75,8 +56,6 @@ class OneConsole(unittest.TestCase):
         self.assertEqual(len(title.packages), 1)
 
     def test_an_installed_game_is_found_without_being_a_file(self):
-        # The whole of the Transfer games failure. An installed game is a
-        # folder under /dev_hdd0/game and matches no file name anywhere.
         self.assertEqual(self.found.installed_ids(),
                          ["BLES01428", "BLES02077"])
         self.assertTrue(self.found.is_installed("bles01428"))
@@ -93,8 +72,6 @@ class OneConsole(unittest.TestCase):
         self.assertEqual(self.found.name_for("BLES00354"), "World at War")
 
     def test_a_folder_named_only_after_its_title_id_supplies_no_name(self):
-        # Returning "BLES01428" as the name would put the same string on the
-        # row twice while claiming the game had been recognised.
         self.assertIsNone(self.found.name_for("BLES01428"))
         self.assertEqual(self.found.get("BLES01428").display_name,
                          "BLES01428")
@@ -108,17 +85,12 @@ class OneConsole(unittest.TestCase):
                          ["Mystery.iso"])
 
     def test_a_package_is_filed_under_the_title_it_is_for(self):
-        # A package file is named after its content ID. The reader that finds
-        # a title ID in an ordinary name cannot see it there, because the _00
-        # that follows leaves it no word boundary to stop at.
         self.assertEqual(
             inventory.title_id_in_package("EP0002-BLES01428_00-MW3PATCH.pkg"),
             "BLES01428")
         self.assertEqual(inventory.title_id_in_package("something.pkg"), "")
 
     def test_the_raw_listings_survive_for_callers_about_files(self):
-        # Transfer games shows what is in each folder whether or not it could
-        # name the game, so the rows have to come back as well as the titles.
         names = {row["name"] for row in self.found.entries}
         self.assertIn("Mystery.iso", names)
         self.assertEqual(self.found.listings["/dev_hdd0/PS3ISO"]
@@ -130,8 +102,6 @@ class OneConsole(unittest.TestCase):
 
 
 class AConsoleThatWillNotAnswer(unittest.TestCase):
-    """An empty console and a console that has gone are different answers."""
-
     def test_a_missing_game_folder_is_said_and_is_not_a_fault(self):
         found = inventory.read(FakeLister({}))
         self.assertEqual(found.titles, {})
@@ -140,16 +110,12 @@ class AConsoleThatWillNotAnswer(unittest.TestCase):
                             for note in found.notes))
 
     def test_a_console_that_stopped_answering_says_so(self):
-        # Reading this as an empty console is how somebody with a shelf of
-        # games is told they have none.
         found = inventory.read(FakeLister({}, dies_at="/dev_hdd0/game"))
         self.assertTrue(found.game_root_unknown)
         self.assertTrue(any("stopped answering" in note
                             for note in found.notes))
 
     def test_a_game_folder_that_is_not_there_costs_nothing(self):
-        # Most of the seven do not exist on a normal console. A note for each
-        # would bury the answer under six lines saying nothing happened.
         found = inventory.read(FakeLister({GAME: [("BLES01428", 0, True)]}))
         self.assertEqual(found.notes, [])
         self.assertEqual(found.installed_ids(), ["BLES01428"])
@@ -160,8 +126,6 @@ class AConsoleThatWillNotAnswer(unittest.TestCase):
 
 
 class TheOneFolderListAndTheOnePattern(unittest.TestCase):
-    """Written out four times before this, and two of them differed."""
-
     def test_the_game_folders_are_the_diagnostic_collector_s_own(self):
         from ps3diag import collectors
         self.assertEqual(
@@ -169,8 +133,6 @@ class TheOneFolderListAndTheOnePattern(unittest.TestCase):
             tuple(name for name in collectors.GAME_FOLDERS if name != "PKG"))
 
     def test_the_packages_folder_is_kept_out_of_the_game_folders(self):
-        # A package waiting to be installed is not an installed game, and
-        # counting it as one puts a row on a screen for something nobody has.
         self.assertNotIn("PKG", inventory.GAME_FOLDERS)
         self.assertTrue(inventory.PACKAGES_FOLDER.endswith("/packages"))
 
@@ -189,16 +151,6 @@ class TheOneFolderListAndTheOnePattern(unittest.TestCase):
 
 
 class EveryScreenAsksTheSameThing(unittest.TestCase):
-    """The five walks are callers of this now rather than copies of it.
-
-    Before the collapse: the patcher walked /dev_hdd0/game, Game updates
-    walked it again and then every game folder, Install packages asked a
-    third time for the folder names, Back up save data walked four roots of
-    its own, and Transfer games walked the game folders keyed on file name.
-    Each carried its own folder list and its own idea of a title ID, and two
-    of the lists differed.
-    """
-
     def test_there_is_one_folder_list(self):
         from ps3tools import transfer, updates
         self.assertIs(transfer.BROWSE_FOLDERS, inventory.GAME_FOLDERS)
@@ -214,9 +166,6 @@ class EveryScreenAsksTheSameThing(unittest.TestCase):
         self.assertIs(detect.GAME_ROOT, inventory.GAME_ROOT)
 
     def test_no_other_module_writes_the_title_id_shape_out_again(self):
-        # Checked in the source rather than by behaviour: a second copy of
-        # this pattern is correct the day it is written and wrong the day one
-        # of the two is changed.
         import ast
         import os
         from support import ROOT

@@ -1,26 +1,11 @@
-# Builds dist\ps3-tools-<version>.exe, where the version is the one in
-# ps3diag/__init__.py. Nothing here writes a version number of its own.
-#
-# Requires Python 3 and PyInstaller:  pip install pyinstaller==6.22.3
-# Run from anywhere:                  .\build-exe.ps1
-#
-# One exe, every tool. It replaces bo2-psn-fix.exe and mw3-psn-fix.exe, which
-# are redundant once this builds.
-
 $ErrorActionPreference = "Stop"
 
-# Pinned exactly. A different PyInstaller produces a different bootloader and a
-# different set of warnings, and an exe nobody can reproduce is not worth
-# shipping to someone who is already nervous about running it.
 $PyInstallerVersion = "6.22.3"
 
 $root = Split-Path -Parent $MyInvocation.MyCommand.Definition
 Push-Location $root
 
 try {
-    # The keyset and the patchers are loaded from disk at run time, so a build
-    # missing any of them produces an exe that fails once the user presses the
-    # button rather than one that fails to build.
     $required = @(
         "ps3-tools.py",
         "make-icon.py",
@@ -30,9 +15,6 @@ try {
         "ps3tools\titles.py",
         "ps3tools\keysmith\__init__.py",
         "ps3tools\keysmith\data\keys",
-        # Vendored copies of the three fixes. Left out of the exe, every file
-        # on a patcher screen comes back "not recognised" on a console that is
-        # perfectly fine, because nothing can read the patch site.
         "tools\patchers\patch-bo1.py",
         "tools\patchers\patch-bo2.py",
         "tools\patchers\patch-mw3.py",
@@ -52,10 +34,6 @@ package. A checkout missing it cannot decrypt or re-sign anything.
         }
     }
 
-    # Each game is signed with a key revision, and not every keyset carries
-    # every one. A build made against a keyset missing one produces an exe that
-    # cannot decrypt that game. 0019 is Modern Warfare 3, 001C is Black Ops II
-    # and 0010 is Black Ops 1, each read off a stock retail file.
     $revisions = @{ "0019" = "Modern Warfare 3";
                     "001C" = "Black Ops II";
                     "0010" = "Black Ops 1" }
@@ -65,8 +43,6 @@ package. A checkout missing it cannot decrypt or re-sign anything.
         }
     }
 
-    # Never installed automatically. Pulling a package down mid-build is how a
-    # pinned version quietly stops being the version that gets used.
     $installed = (python -m PyInstaller --version 2>$null)
     if ($LASTEXITCODE -ne 0) {
         throw "PyInstaller is not installed. Run: pip install pyinstaller==$PyInstallerVersion"
@@ -79,10 +55,6 @@ package. A checkout missing it cannot decrypt or re-sign anything.
                "deliberately moving the pin.")
     }
 
-    # The pinned root is the only thing standing between the update check and
-    # trusting whatever answers. Checked as a certificate, not as a file: a PEM
-    # re-wrapped is the same certificate and is fine, a different certificate
-    # is not, whatever the file is called.
     $fingerprint = (python -c "import sys; sys.path.insert(0, '.'); from ps3tools import updates; print(updates.certificate_fingerprint('certs/scei-dnas-root-05.pem'))" 2>$null)
     if ($LASTEXITCODE -ne 0) {
         throw "certs\scei-dnas-root-05.pem could not be read as a certificate. See certs\README.md."
@@ -101,9 +73,6 @@ package. A checkout missing it cannot decrypt or re-sign anything.
         throw "PySide6 is not installed. Run: pip install PySide6==6.8.1"
     }
 
-
-    # The icons are cut out of logo.png rather than kept, so a fresh checkout
-    # has neither. make-icon.py needs the logo to be there to do it.
     if (-not ((Test-Path -LiteralPath "icon.ico") -and (Test-Path -LiteralPath "icon.png"))) {
         python make-icon.py
         if ($LASTEXITCODE -ne 0) {
@@ -111,11 +80,6 @@ package. A checkout missing it cannot decrypt or re-sign anything.
         }
     }
 
-    # The analysis passes are loaded by name at run time so that a missing one
-    # costs its own findings rather than the whole program. PyInstaller cannot
-    # see an import that is a string, so each one is named here. A pass added to
-    # ps3diag\analysis.py and not added here builds a working exe that silently
-    # has one fewer check than the checkout it came from.
     $hidden = @(
         "ps3diag.rules",
         "ps3diag.rules.engine",
@@ -128,10 +92,6 @@ package. A checkout missing it cannot decrypt or re-sign anything.
         "ps3diag.psnsafety",
         "ps3diag.isoid",
         "ps3diag.isoreader",
-        # The screens register themselves on import and are reached through a
-        # module name built at run time, which PyInstaller's analysis cannot
-        # follow. Left out, the exe starts with an empty home screen saying
-        # "No tools are registered" while a source checkout works perfectly.
         "ps3tools.screens",
         "ps3tools.screens.diagnostics",
         "ps3tools.screens.patcher",
@@ -150,10 +110,6 @@ package. A checkout missing it cannot decrypt or re-sign anything.
         "ps3tools.crashreport"
     )
 
-    # The one place a version number is written down is the VERSION constant,
-    # so the exe is named from it rather than from a second copy kept in step
-    # by hand. A build that cannot read it stops: an exe named after the wrong
-    # release is worse than no exe.
     $version = (python -c "import sys; sys.path.insert(0, '.'); from ps3diag import VERSION; print(VERSION)")
     if ($LASTEXITCODE -ne 0 -or -not $version) {
         throw "Could not read VERSION from ps3diag/__init__.py."
@@ -171,9 +127,6 @@ package. A checkout missing it cannot decrypt or re-sign anything.
         "--add-data", "ps3tools\keysmith\data;ps3tools/keysmith/data",
         "--add-data", "tools\patchers;tools/patchers",
         "--add-data", "certs;certs",
-        # PyQt5 is on some development machines and PyInstaller will happily
-        # bundle both toolkits if it finds them, which doubles the size and can
-        # crash at start up when two Qt builds load into one process.
         "--exclude-module", "PyQt5",
         "--exclude-module", "PyQt6",
         "--exclude-module", "tkinter",

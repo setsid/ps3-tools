@@ -1,16 +1,3 @@
-"""Tests for the rules engine and the rules it ships with.
-
-Every set here is built in memory. A rule is a pure function from an
-ArtefactSet to findings, so a fixture is a dict, and a test that needs a drive
-formatted a particular way says so in four lines rather than in a zip nobody
-can read the diff of.
-
-Each rule gets three checks: a set that should set it off, a set that should
-not, and the same triggering set with its categories marked failed and then
-removed altogether. That third one is the rule that matters most. "We never
-managed to look" must never come out as "nothing is wrong".
-"""
-
 import json
 
 from support import FixtureCase, fixture_path
@@ -26,14 +13,7 @@ MIB = 1024 ** 2
 FIXTURE_ZIP = fixture_path("sample-diagnostic.zip")
 
 
-# --- fixture building ------------------------------------------------------
-
 def make_set(facts=None, files=None, status="ok", extra_categories=()):
-    """An ArtefactSet holding the given category facts.
-
-    status=None leaves the categories out of the manifest entirely, which is
-    how a run that was never asked for a category looks.
-    """
     facts = facts or {}
     members = dict(files or {})
     keys = list(facts) + [key for key in extra_categories if key not in facts]
@@ -100,8 +80,6 @@ HDD0_ROOMY = {"device": "dev_hdd0", "free_bytes": 400 * GIB,
 
 
 class RuleTestCase(FixtureCase):
-    """Shared asserts. Every wording check runs on every finding produced."""
-
     def fire(self, rule_fn, facts, files=None, severity=None):
         produced = _as_list(rule_fn(make_set(facts, files)))
         self.assertTrue(produced,
@@ -134,13 +112,9 @@ class RuleTestCase(FixtureCase):
                             ("explanation", finding.explanation),
                             ("fix", finding.fix)):
             self.assertTrue(text.strip(), f"{rule_fn.rule_id} has no {label}")
-            # ASCII rules out emoji and the stray curly quote, both of which
-            # the plain text summary has nowhere to put.
             self.assertTrue(text.isascii(),
                             f"{rule_fn.rule_id} {label} is not plain text: "
                             f"{text!r}")
-            # "1 games" is the tell-tale of a count dropped into a sentence
-            # without looking, and it costs the reader confidence in the rest.
             self.assertNotRegex(text, r"\b1 [a-z]+s\b",
                                 f"{rule_fn.rule_id} {label} counts badly")
         self.assertLess(len(finding.explanation), 500)
@@ -157,10 +131,7 @@ def _as_list(produced):
     return list(produced)
 
 
-# --- the engine ------------------------------------------------------------
-
 class EngineTests(FixtureCase):
-
     def test_registered_ids_are_unique_and_kebab_case(self):
         ids = [item.rule_id for item in registered_rules()]
         self.assertEqual(len(ids), len(set(ids)))
@@ -237,8 +208,6 @@ class EngineTests(FixtureCase):
                             "plugins": {"boot_plugins.txt": {"a": 1}}})
         outcome = run_rules(rubbish)
         self.assertEqual([], outcome.findings)
-        # Facts of the wrong shape are a rule falling silent, not a fault in
-        # ps3-diag, and the summary says very different things about the two.
         self.assertEqual([], outcome.broken_rules)
 
     def test_the_payload_matches_the_reserved_artefact_shape(self):
@@ -258,10 +227,7 @@ class EngineTests(FixtureCase):
             json.dumps(finding.to_dict())
 
 
-# --- storage ---------------------------------------------------------------
-
 class UsbNotMountedTests(RuleTestCase):
-
     def test_a_named_usb_drive_with_nothing_readable_on_it(self):
         self.fire(builtin.usb_not_mounted,
                   storage(HDD0_ROOMY, {"device": "dev_usb000",
@@ -281,7 +247,6 @@ class UsbNotMountedTests(RuleTestCase):
                             "folders": [], "top_level_entries": 0}))
 
     def test_nothing_is_said_when_no_drive_reported_anything(self):
-        # FTP refused: every drive looks unmounted and none of them is.
         self.quiet(builtin.usb_not_mounted,
                    storage({"device": "dev_hdd0"}, {"device": "dev_usb000"}))
 
@@ -291,7 +256,6 @@ class UsbNotMountedTests(RuleTestCase):
 
 
 class FolderGamesOnNtfsTests(RuleTestCase):
-
     USB_FOLDER_GAMES = games(folder("dev_usb000", "GAMES", [
         entry("BLES01718", kind="directory", size=0),
         entry("Demon's Souls [BLES00932]", kind="directory", size=0)]))
@@ -330,7 +294,6 @@ class FolderGamesOnNtfsTests(RuleTestCase):
 
 
 class FileTooBigForFat32Tests(RuleTestCase):
-
     def test_a_big_file_on_a_drive_that_looks_like_fat32(self):
         facts = games(folder("dev_usb000", "PS3ISO", [
             entry("Split [BLES00002].iso.0", size=4 * GIB - 1),
@@ -355,7 +318,6 @@ class FileTooBigForFat32Tests(RuleTestCase):
 
 
 class InternalSpaceLowForPs2Tests(RuleTestCase):
-
     PS2_ON_USB = games(folder("dev_usb000", "PS2ISO", [
         entry("Persona 4 [SLUS-21782].iso", size=4 * GIB,
               size_human="4.0 GB")]))
@@ -385,10 +347,7 @@ class InternalSpaceLowForPs2Tests(RuleTestCase):
                    merge(storage({"device": "dev_hdd0"}), self.PS2_ON_USB))
 
 
-# --- games -----------------------------------------------------------------
-
 class IsoFoldersNestedTests(RuleTestCase):
-
     def test_a_ps3iso_folder_inside_ps2iso(self):
         produced = self.fire(
             builtin.iso_folders_nested,
@@ -412,7 +371,6 @@ class IsoFoldersNestedTests(RuleTestCase):
 
 
 class SplitIsoMissingPartTests(RuleTestCase):
-
     def test_two_missing_parts_read_as_two(self):
         produced = self.fire(
             builtin.split_iso_missing_part,
@@ -453,7 +411,6 @@ class SplitIsoMissingPartTests(RuleTestCase):
 
 
 class IsoZeroBytesTests(RuleTestCase):
-
     def test_several_empty_isos_are_counted_as_several(self):
         produced = self.fire(
             builtin.iso_zero_bytes,
@@ -490,7 +447,6 @@ class IsoZeroBytesTests(RuleTestCase):
 
 
 class IsoTooSmallTests(RuleTestCase):
-
     def test_a_ps3_iso_of_a_few_megabytes(self):
         produced = self.fire(
             builtin.iso_too_small,
@@ -519,10 +475,7 @@ class IsoTooSmallTests(RuleTestCase):
                                        size=5 * MIB)])))
 
 
-# --- system ----------------------------------------------------------------
-
 class ManagerPluginConflictTests(RuleTestCase):
-
     def test_webman_and_multiman_both_loading(self):
         produced = self.fire(
             builtin.manager_plugin_conflict,
@@ -550,7 +503,6 @@ class ManagerPluginConflictTests(RuleTestCase):
 
 
 class CobraDisabledTests(RuleTestCase):
-
     ISOS = games(folder("dev_hdd0", "PS3ISO",
                         [entry("Fine [BLES00007].iso", size=20 * GIB)]))
     NO_COBRA = {"system": {"firmware": "4.91", "webman_version": "1.47.44",
@@ -643,7 +595,6 @@ class CobraDisabledTests(RuleTestCase):
 
 
 class TemperatureHighTests(RuleTestCase):
-
     def test_a_warm_console_is_worth_checking(self):
         produced = self.fire(builtin.temperature_high,
                              {"system": {"cpu_temp_c": 82.0,

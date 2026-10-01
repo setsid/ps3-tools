@@ -1,21 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 setsid
 # SPDX-License-Identifier: MIT
-#
-# Permission is hereby granted, free of charge, to any person obtaining a copy
-# of this software and associated documentation files (the "Software"), to deal
-# in the Software without restriction. The full text is in LICENSE, in the
-# repository this file ships with.
-"""
-Fixes the CRM logging fault that freezes Black Ops 2 on PS3 when a PSN
-session is active.
 
-Run against a DECRYPTED binary (EBOOT.BIN or t6mp_ps3f.self as .elf).
-Locates the fault by instruction pattern, so it is not tied to one region
-or one title update.
-
-    python3 patch-bo2.py v119.elf v119.patched.elf
-"""
 import struct
 import sys
 
@@ -43,7 +29,6 @@ def find_format_string(d):
 
 
 def find_construct(d, target):
-    """Find where the format string address is built into a register."""
     out = []
     for o in range(0, len(d) - 0x80, 4):
         w = u32(d, o)
@@ -69,7 +54,6 @@ def find_construct(d, target):
 
 
 def find_call(d, start):
-    """From the address construct, find the snprintf call to remove."""
     seen_size = False
     for k in range(0, 16):
         p = start + 4 * k

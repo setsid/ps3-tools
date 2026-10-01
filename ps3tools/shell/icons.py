@@ -1,22 +1,7 @@
-"""The icon set: line drawings, authored here, rendered through QSvgRenderer.
-
-Vector rather than glyphs. An icon font would be one more file to ship and one
-more thing to go missing on a machine we cannot see, and an emoji is whatever
-the desktop decides it is that week, at whatever weight and colour it likes.
-These are twenty lines of path data each and they look the same everywhere.
-
-Everything is drawn on the same 24 unit grid at the same stroke weight with
-round caps and joins, so the set reads as one family however it is mixed.
-Colour is not baked in: a caller asks for a theme token's colour and gets the
-icon stroked in it, which is the only way one set serves both palettes.
-"""
-
 from PySide6.QtCore import QByteArray, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 
-# Stroke weight and geometry live in the wrapper, not in the bodies, so no
-# single icon can drift off the family by accident.
 STROKE = 1.8
 _GRID = 24
 _INK = "@ink@"
@@ -26,11 +11,9 @@ _WRAPPER = (
     'fill="none" stroke="%s" stroke-width="%s" '
     'stroke-linecap="round" stroke-linejoin="round">%s</svg>')
 
-# A filled dot or blade, for the few marks too small to read as an outline.
 _SOLID = 'fill="%s" stroke="none"' % _INK
 
 _BODIES = {
-    # -- tools ------------------------------------------------------------
     "diagnostics": (
         '<rect x="3" y="4.2" width="18" height="15.6" rx="3"/>'
         '<path d="M6.6 13.1h2.6l1.9-4.2 2.5 7 1.7-2.8h2.1"/>'),
@@ -46,10 +29,6 @@ _BODIES = {
         '<path d="M7.9 10.7v2.8"/><path d="M6.5 12.1h2.8"/>'
         '<circle cx="15.7" cy="11.2" r="1.05" ' + _SOLID + '/>'
         '<circle cx="17.9" cy="13.4" r="1.05" ' + _SOLID + '/>'),
-    # A graph: two axes and a line over them. Deliberately unlike the
-    # diagnostics icon, which is a screen with a trace inside it; this one is
-    # the trace itself, because the tool is the readings over time rather than
-    # the console they came off.
     "monitor": (
         '<path d="M3.8 4.3v13.3a2 2 0 0 0 2 2h14.4"/>'
         '<path d="M7 15.3l3.5-4.6 3 2.5 4.3-6"/>'
@@ -59,7 +38,6 @@ _BODIES = {
         '<path d="M6 12h5.4"/>'
         '<circle cx="17.4" cy="12" r="1.2" ' + _SOLID + '/>'),
 
-    # -- status -----------------------------------------------------------
     "check": '<path d="M4.8 12.6l4.6 4.6L19.2 7"/>',
     "warning": (
         '<path d="M10.5 4.6a1.7 1.7 0 0 1 3 0l7.2 13.3a1.7 1.7 0 0 1-1.5 '
@@ -78,7 +56,6 @@ _BODIES = {
         '-7.2-9V5.9z"/>'
         '<path d="M9.2 12.2l2 2 3.6-3.9"/>'),
 
-    # -- actions ----------------------------------------------------------
     "search": (
         '<circle cx="10.7" cy="10.7" r="6.3"/>'
         '<path d="M15.3 15.3L20 20"/>'),
@@ -108,15 +85,9 @@ _BODIES = {
     "mail": (
         '<rect x="2.9" y="5.4" width="18.2" height="13.2" rx="2.6"/>'
         '<path d="M4.6 8.6l6.2 4.3a2.1 2.1 0 0 0 2.4 0l6.2-4.3"/>'),
-    # Half light, half dark: the usual mark for a light/dark choice, and the
-    # only icon here that has to read at a glance as "this changes the look".
     "theme": (
         '<circle cx="12" cy="12" r="8.2"/>'
         '<path d="M12 3.8a8.2 8.2 0 0 0 0 16.4z" ' + _SOLID + '/>'),
-    # Discord's own mark, filled rather than stroked because that is the only
-    # shape it has. Theirs, not this project's: it is here so the link to the
-    # server is recognisable at a glance, and the trademark notice in About
-    # and the README covers it.
     "discord": (
         '<path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741'
         ' 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68'
@@ -148,15 +119,10 @@ _cache = {}
 
 
 def names():
-    """Every icon in the set, sorted."""
     return sorted(_BODIES)
 
 
 def svg(name, colour):
-    """The icon's SVG source, stroked in `colour`. Empty for an unknown name.
-
-    Exposed so a test can read what is drawn without rasterising it.
-    """
     body = _BODIES.get(name)
     if body is None:
         return ""
@@ -164,12 +130,6 @@ def svg(name, colour):
 
 
 def pixmap(name, colour, size=20, ratio=1.0):
-    """The icon at `size` logical pixels, stroked in `colour`.
-
-    An unknown name is a transparent pixmap of the right size rather than an
-    exception: a missing icon must never be the thing that takes the window
-    down, and a hole in the layout is visible enough in review.
-    """
     ratio = max(1.0, float(ratio))
     key = (name, colour, int(size), round(ratio, 2))
     hit = _cache.get(key)
@@ -186,8 +146,6 @@ def pixmap(name, colour, size=20, ratio=1.0):
         renderer = QSvgRenderer(QByteArray(source.encode("utf-8")))
         painter = QPainter(result)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        # Rendered into the full box: the grid already carries the padding, so
-        # every icon in the set lands at the same optical size.
         renderer.render(painter, QRectF(0, 0, device, device))
         painter.end()
 
@@ -196,18 +154,13 @@ def pixmap(name, colour, size=20, ratio=1.0):
 
 
 def icon(name, colour, size=20, ratio=1.0):
-    """The same drawing as a QIcon, for buttons and actions."""
     return QIcon(pixmap(name, colour, size, ratio))
 
 
 def clear_cache():
-    """Tests, and anything that has just changed what a token means."""
     _cache.clear()
 
 
-# Which icon a tool's card wears. Screens declare a key and a two letter tile
-# and nothing else -- the Screen interface is frozen -- so the mapping from
-# key to drawing lives here rather than on the screens.
 _BY_KEY = {
     "diagnostics": "diagnostics",
     "monitor": "monitor",
@@ -235,11 +188,6 @@ _BY_WORD = (
 
 
 def for_key(key, title=""):
-    """The icon a screen with this key should wear, or "" for none.
-
-    Falls back to a word in the key or title, then to nothing at all, which is
-    the card's cue to draw its two letter tile instead.
-    """
     named = _BY_KEY.get(key)
     if named:
         return named

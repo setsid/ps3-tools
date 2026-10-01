@@ -1,17 +1,3 @@
-"""Colour for the whole application, in one place.
-
-Screens never name a colour. They ask for a token and get whichever of the two
-palettes is current, which is the only way both light and dark stay legible
-without every screen being reviewed twice.
-
-The two palettes are not the same hues at different lightnesses. On white a
-status colour has to be dark enough to read as text, and on near-black it has
-to be light enough; the greens in particular are a long way apart. Both sets
-are checked against the tokens they are actually drawn on by
-tests/test_shell.py, so a future tweak that looks nicer and reads worse fails
-the build rather than shipping.
-"""
-
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QGuiApplication, QPalette
 
@@ -59,7 +45,6 @@ def _channel(value):
 
 
 def relative_luminance(colour):
-    """WCAG relative luminance of a "#rrggbb" string."""
     rgb = QColor(colour)
     return (0.2126 * _channel(rgb.red())
             + 0.7152 * _channel(rgb.green())
@@ -67,7 +52,6 @@ def relative_luminance(colour):
 
 
 def contrast_ratio(foreground, background):
-    """WCAG contrast ratio, 1.0 (identical) to 21.0 (black on white)."""
     first = relative_luminance(foreground)
     second = relative_luminance(background)
     lighter, darker = max(first, second), min(first, second)
@@ -75,11 +59,6 @@ def contrast_ratio(foreground, background):
 
 
 def system_prefers_dark():
-    """The desktop's own preference, or None when it will not say.
-
-    Qt 6.5 added colorScheme(); older or headless platforms report Unknown, in
-    which case the window palette is the next best clue.
-    """
     hints = QGuiApplication.styleHints()
     scheme = getattr(hints, "colorScheme", None)
     if scheme is not None:
@@ -100,14 +79,11 @@ def system_prefers_dark():
 
 
 class AppTheme(Theme):
-    """The real theme. One instance, handed to every screen by Services."""
-
     def __init__(self, mode="system", parent=None):
         super().__init__(parent)
         self._mode = mode if mode in MODES else "system"
         self._dark = self._resolve()
 
-    # -- what screens use
     def colour(self, token):
         if token not in THEME_TOKENS:
             raise KeyError(f"{token!r} is not a theme token")
@@ -117,10 +93,8 @@ class AppTheme(Theme):
     def dark(self):
         return self._dark
 
-    # -- what the shell uses
     @property
     def mode(self):
-        """"system", "light" or "dark". The user's choice, not the result."""
         return self._mode
 
     def set_mode(self, mode):
@@ -132,12 +106,9 @@ class AppTheme(Theme):
         self._apply(self._resolve())
 
     def toggle(self):
-        """Light and dark only. Once a user has picked a side, following the
-        desktop again is a thing they have to ask for by name."""
         self.set_mode("light" if self._dark else "dark")
 
     def refresh_from_system(self):
-        """The desktop changed its mind. Only matters while following it."""
         if self._mode == "system":
             self._apply(self._resolve())
 
@@ -160,9 +131,6 @@ class AppTheme(Theme):
 
 
 def qt_palette(theme):
-    """A QPalette matching the tokens, so stock widgets in dialogs and menus
-    are not left painting themselves in the desktop's colours inside a window
-    painted in ours."""
     tokens = theme.palette()
     palette = QPalette()
     roles = QPalette.ColorRole
@@ -186,13 +154,6 @@ def qt_palette(theme):
 
 
 def menu_palette(theme):
-    """A QPalette for popup menus.
-
-    A QMenu is a top level window of its own. It is not reliably reached by the
-    application stylesheet or by the application palette on every platform, so
-    the one place a light window could still open a dark popup was here; the
-    menu is handed its colours directly as well as being styled.
-    """
     tokens = theme.palette()
     palette = qt_palette(theme)
     roles = QPalette.ColorRole
@@ -206,11 +167,6 @@ def menu_palette(theme):
 
 
 def stylesheet(theme):
-    """Application-wide QSS built from the tokens.
-
-    Written once here rather than per widget, because a screen that sets its
-    own stylesheet is a screen that only looks right in one of the two themes.
-    """
     tokens = theme.palette()
     tokens["shade"] = ("rgba(255, 255, 255, 0.05)" if theme.dark
                        else "rgba(16, 22, 34, 0.04)")

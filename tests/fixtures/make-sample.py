@@ -1,17 +1,4 @@
 #!/usr/bin/env python3
-"""Rebuilds tests/fixtures/sample-diagnostic.zip.
-
-A real end to end run against the mock console, saved. It is a fixture rather
-than a committed hand-written file so that it cannot drift away from what the
-tool actually produces, which is the whole point of having it: the analysis
-layer, the report and the window are all tested against a set built the way a
-real one is built.
-
-    python3 tests/fixtures/make-sample.py
-
-Binds to 127.0.0.1 only, like everything else in tests/.
-"""
-
 import ftplib
 import os
 import sys

@@ -1,33 +1,30 @@
-"""What changed in each release, so the About screen can say it.
-
-Kept here rather than fetched, because the point of it is to answer "what am I
-running and what is new" on a machine that may have no internet at all, and
-because the answer for a build is fixed at the moment it is built. The release
-pages on GitHub carry the same words.
-
-Only what changed goes in. The install instructions, the sha256 of each exe and
-the "restart the console after patching" notice are on the release pages and in
-the README; repeating them once a release, forever, is how a list like this
-turns back into a wall of text.
-
-Newest first. VERSION in ps3tools/__init__.py is the one being run; a version
-in here with no entry is simply a release nobody wrote notes for.
-"""
-
 from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True)
 class Release:
-    """One published version."""
-
     version: str
-    date: str                       #: ISO, the day it was published
+    date: str
     summary: str = ""
     changes: tuple = field(default_factory=tuple)
 
 
 RELEASES = (
+    Release(
+        version="1.4.5",
+        date="2026-10-01",
+        summary="Black Ops II warns about mods in EBOOT.BIN, and will not "
+                "patch a modified one.",
+        changes=(
+            "The Black Ops II fix changes EBOOT.BIN. If you have mods "
+            "installed, put the original stock EBOOT.BIN back on the console "
+            "first, patch it with this tool, then add your mods back to the "
+            "patched EBOOT.BIN. The screen now says so.",
+            "A modified EBOOT.BIN is refused. It is caught by comparing it "
+            "with t6_ps3f.self, which is the same binary, and a pair that "
+            "differs anywhere other than the fix is left alone.",
+        ),
+    ),
     Release(
         version="1.4.4",
         date="2026-09-18",
@@ -506,16 +503,10 @@ RELEASES = (
 
 
 def releases():
-    """Every release, newest first."""
     return RELEASES
 
 
 def for_version(version):
-    """The Release matching a version string, or None.
-
-    Compared as written. A build from a checkout between releases has a version
-    nobody has published notes for, and that is not a fault worth a message.
-    """
     wanted = (version or "").strip().lstrip("vV")
     for release in RELEASES:
         if release.version == wanted:
